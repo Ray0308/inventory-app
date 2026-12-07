@@ -209,6 +209,35 @@ export function bindAdminPage(dom, options) {
   let printAssetId = "";
   let apiEndpoint = "";
   let resetToken = "";
+  let viewToken = 0;
+  const knownAssets = new Map();
+  const screenCache = {
+    dashboard: null,
+    settings: null,
+    lists: new Map(),
+    details: new Map(),
+    inventory: new Map(),
+    disposal: null,
+  };
+
+  function beginView() {
+    viewToken += 1;
+    return viewToken;
+  }
+
+  function viewCurrent(token) {
+    return token === viewToken;
+  }
+
+  function clearFetched() {
+    screenCache.dashboard = null;
+    screenCache.settings = null;
+    screenCache.lists.clear();
+    screenCache.details.clear();
+    screenCache.inventory.clear();
+    screenCache.disposal = null;
+    knownAssets.clear();
+  }
 
   function replace(node, ...children) {
     if (typeof node.replaceChildren === "function") {
@@ -449,18 +478,7 @@ export function bindAdminPage(dom, options) {
     return true;
   }
 
-  async function openDashboard() {
-    showOnly("dashboard");
-    setText(dom.pageTitle, "ダッシュボード");
-    const summary = await loadAssetSummary((page) => callApi("asset.list", { page, pageSize: PAGE_SIZE }));
-    if (!summary.ok) {
-      setText(dom.dashboardNote, SUMMARY_UNAVAILABLE);
-      for (const node of Object.values(dom.stats)) {
-        setText(node, "");
-      }
-      return;
-    }
-    const progress = await callApi("inventory.progress", {});
+  function paintDashboard(summary, progress) {
     const active = progress.outcome === "success" && progress.data ? progress.data.active : null;
     if (!active) {
       setText(dom.dashboardNote, progress.outcome === "success" ? "実施中の棚卸しはありません。" : "棚卸し進捗を取得できません。");
@@ -485,29 +503,40 @@ export function bindAdminPage(dom, options) {
     }
   }
 
-  async function openList() {
-    showOnly("list");
-    setText(dom.pageTitle, "資産一覧");
-    if (!await ensureMasters()) {
-      setText(dom.listMessage, "マスタを取得できないため、一覧を表示しません。");
+  async function openDashboard() {
+    const token = beginView();
+    showOnly("dashboard");
+    setText(dom.pageTitle, "ダッシュボード");
+    if (screenCache.dashboard) {
+      paintDashboard(screenCache.dashboard.summary, screenCache.dashboard.progress);
       return;
     }
-    refreshFilterMasters();
-    const built = buildListPayload(listState);
-    if (!built.ok) {
-      setText(dom.listMessage, built.message);
-      replace(dom.listBody);
+    setText(dom.dashboardNote, "読み込んでいます。");
+    const [summary, progress] = await Promise.all([
+      loadAssetSummary((page) => callApi("asset.list", { page, pageSize: PAGE_SIZE })),
+      callApi("inventory.progress", {}),
+    ]);
+    if (!viewCurrent(token)) {
       return;
     }
-    const result = await callApi("asset.list", built.payload);
-    if (result.outcome !== "success" || !result.data) {
-      setText(dom.listMessage, LIST_FAILED);
-      replace(dom.listBody);
+    if (!summary.ok) {
+      setText(dom.dashboardNote, SUMMARY_UNAVAILABLE);
+      for (const node of Object.values(dom.stats)) {
+        setText(node, "");
+      }
       return;
     }
-    listTotal = result.data.total;
-    setText(dom.listMessage, result.data.total === 0 ? LIST_EMPTY : "");
-    const rows = result.data.items.map((item) => {
+    if (progress.outcome === "success") {
+      screenCache.dashboard = { summary, progress };
+    }
+    paintDashboard(summary, progress);
+  }
+
+  function renderList(data) {
+    listTotal = data.total;
+    setText(dom.listMessage, data.total === 0 ? LIST_EMPTY : "");
+    const rows = data.items.map((item) => {
+      knownAssets.set(item.assetId, item);
       const row = createElement("tr");
       const values = [
         item.assetNo,
@@ -549,10 +578,50 @@ export function bindAdminPage(dom, options) {
       return row;
     });
     replace(dom.listBody, ...rows);
-    const pages = Math.max(1, Math.ceil((result.data.total || 0) / PAGE_SIZE));
-    setText(dom.pageLabel, `${result.data.page} / ${pages}（全${result.data.total}件）`);
-    dom.pagePrev.disabled = result.data.page <= 1;
-    dom.pageNext.disabled = result.data.page >= pages;
+    const pages = Math.max(1, Math.ceil((data.total || 0) / PAGE_SIZE));
+    setText(dom.pageLabel, `${data.page} / ${pages}（全${data.total}件）`);
+    dom.pagePrev.disabled = data.page <= 1;
+    dom.pageNext.disabled = data.page >= pages;
+  }
+
+  async function openList() {
+    const token = beginView();
+    showOnly("list");
+    setText(dom.pageTitle, "資産一覧");
+    if (!await ensureMasters()) {
+      if (viewCurrent(token)) {
+        setText(dom.listMessage, "マスタを取得できないため、一覧を表示しません。");
+      }
+      return;
+    }
+    if (!viewCurrent(token)) {
+      return;
+    }
+    refreshFilterMasters();
+    const built = buildListPayload(listState);
+    if (!built.ok) {
+      setText(dom.listMessage, built.message);
+      replace(dom.listBody);
+      return;
+    }
+    const key = JSON.stringify(built.payload);
+    const cached = screenCache.lists.get(key);
+    if (cached) {
+      renderList(cached);
+      return;
+    }
+    setText(dom.listMessage, "読み込んでいます。");
+    const result = await callApi("asset.list", built.payload);
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (result.outcome !== "success" || !result.data) {
+      setText(dom.listMessage, LIST_FAILED);
+      replace(dom.listBody);
+      return;
+    }
+    screenCache.lists.set(key, result.data);
+    renderList(result.data);
   }
 
   function fillForm(record) {
@@ -608,34 +677,27 @@ export function bindAdminPage(dom, options) {
   }
 
   async function openCreate() {
+    const token = beginView();
     mode = "create";
     showOnly("form");
     setText(dom.pageTitle, "資産の新規登録");
     if (!await ensureMasters()) {
       return;
     }
+    if (!viewCurrent(token)) {
+      return;
+    }
     clearForm();
   }
 
-  async function openEdit(assetId) {
-    mode = "edit";
-    showOnly("form");
-    setText(dom.pageTitle, "資産の詳細");
-    if (!await ensureMasters()) {
-      return;
-    }
-    const result = await callApi("asset.detail", { assetId });
-    if (result.outcome !== "success" || !result.data) {
-      setText(dom.alert, outcomeMessage(result) || "資産が見つかりません。");
-      return;
-    }
+  function showAssetDetail(data) {
     mutation = null;
-    fillForm(result.data.asset);
+    fillForm(data.asset);
     if (dom.attachmentPanel) {
       dom.attachmentPanel.hidden = false;
-      renderAttachments(result.data.attachments || []);
+      renderAttachments(data.attachments || []);
     }
-    if (result.data.asset.lifecycle === "DISPOSED") {
+    if (data.asset.lifecycle === "DISPOSED") {
       dom.saveButton.disabled = true;
       setText(dom.formResult, "廃棄済みの資産は編集できません。");
     }
@@ -645,42 +707,95 @@ export function bindAdminPage(dom, options) {
     refreshMutationButtons();
   }
 
-  async function openPrint(assetId) {
-    printAssetId = assetId;
-    showOnly("print");
-    setText(dom.pageTitle, "QRラベル");
-    setText(dom.printAssetNo, "");
-    setText(dom.printAssetName, "");
-    const result = await callApi("asset.detail", { assetId });
-    if (result.outcome !== "success" || !result.data) {
-      setText(dom.printMessage, outcomeMessage(result) || "QRを表示できません。");
+  async function openEdit(assetId) {
+    const token = beginView();
+    mode = "edit";
+    showOnly("form");
+    setText(dom.pageTitle, "資産の詳細");
+    if (!await ensureMasters()) {
       return;
     }
-    const accepted = acceptQrPayload(result.data.asset.assetId, result.data.qr);
+    if (!viewCurrent(token)) {
+      return;
+    }
+    const cached = screenCache.details.get(assetId);
+    if (cached) {
+      showAssetDetail(cached);
+      return;
+    }
+    setText(dom.formResult, "読み込んでいます。");
+    const result = await callApi("asset.detail", { assetId });
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (result.outcome !== "success" || !result.data) {
+      setText(dom.alert, outcomeMessage(result) || "資産が見つかりません。");
+      return;
+    }
+    screenCache.details.set(assetId, result.data);
+    knownAssets.set(assetId, result.data.asset);
+    showAssetDetail(result.data);
+  }
+
+  function paintQrLabel(record) {
+    const accepted = acceptQrPayload(record.assetId, `INV1:${record.assetId}`);
     if (!accepted.ok) {
       setText(dom.printMessage, "QRの内容が内部IDと一致しないため、表示しません。");
-      return;
+      return false;
     }
     try {
       const matrix = encodeQr(options.qrcode || globalThis.qrcode, accepted.value);
       drawQrCanvas(dom.qrCanvas, matrix);
     } catch {
       setText(dom.printMessage, "QRを描画できません。");
+      return false;
+    }
+    setText(dom.printAssetNo, record.assetNo);
+    setText(dom.printAssetName, record.name);
+    setText(dom.printMessage, "");
+    return true;
+  }
+
+  async function openPrint(assetId) {
+    const token = beginView();
+    printAssetId = assetId;
+    showOnly("print");
+    setText(dom.pageTitle, "QRラベル");
+    const local = (asset && asset.assetId === assetId ? asset : null) || knownAssets.get(assetId);
+    if (local) {
+      paintQrLabel(local);
       return;
     }
-    setText(dom.printAssetNo, result.data.asset.assetNo);
-    setText(dom.printAssetName, result.data.asset.name);
-    setText(dom.printMessage, "");
+    setText(dom.printAssetNo, "");
+    setText(dom.printAssetName, "");
+    setText(dom.printMessage, "読み込んでいます。");
+    const result = await callApi("asset.detail", { assetId });
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (result.outcome !== "success" || !result.data) {
+      setText(dom.printMessage, outcomeMessage(result) || "QRを表示できません。");
+      return;
+    }
+    knownAssets.set(assetId, result.data.asset);
+    paintQrLabel(result.data.asset);
   }
 
   async function openSettings() {
+    const token = beginView();
     showOnly("settings");
     setText(dom.pageTitle, "システム設定");
     if (dom.settingsMessage) {
       setText(dom.settingsMessage, "");
     }
+    if (screenCache.settings) {
+      if (dom.settingsEmail) {
+        setText(dom.settingsEmail, screenCache.settings.notificationConfigured ? screenCache.settings.notificationEmailMasked : "未設定");
+      }
+      return;
+    }
     const result = await callApi("admin.settings", {});
-    if (!dom.settingsEmail) {
+    if (!viewCurrent(token) || !dom.settingsEmail) {
       return;
     }
     if (result.outcome !== "success" || !result.data) {
@@ -688,6 +803,7 @@ export function bindAdminPage(dom, options) {
       setText(dom.settingsMessage, outcomeMessage(result));
       return;
     }
+    screenCache.settings = result.data;
     setText(dom.settingsEmail, result.data.notificationConfigured ? result.data.notificationEmailMasked : "未設定");
   }
 
@@ -713,6 +829,7 @@ export function bindAdminPage(dom, options) {
     const result = await callApi(action, payload, requestId);
     if (result.outcome === "success") {
       inventoryMutation = { status: "success", requestId, payload };
+      clearFetched();
       const runId = result.data && result.data.run ? result.data.run.runId : selectedRunId;
       await openInventory(runId);
       setText(dom.inventoryMessage, "反映しました。");
@@ -730,48 +847,85 @@ export function bindAdminPage(dom, options) {
     setText(dom.inventoryMessage, outcomeMessage(result));
   }
 
-  async function openInventory(runId) {
-    if (!dom.inventoryRuns) {
-      return;
-    }
-    showOnly("inventory");
-    setText(dom.pageTitle, "棚卸し管理");
-    selectedRunId = runId || "";
-    const listed = await callApi("inventory.progress", {});
+  function paintInventoryRuns(listed) {
     replace(dom.inventoryRuns);
-    if (listed.outcome !== "success" || !listed.data) {
-      setText(dom.inventoryMessage, outcomeMessage(listed));
-      return;
-    }
     for (const run of listed.data.runs || []) {
       const button = (options.createElement || document.createElement).call(document, "button");
       button.type = "button";
       button.textContent = `${run.name} ${run.startDate} ${run.endDate} ${run.status}`;
-      button.addEventListener("click", () => guard(() => go(`/inventory/${run.runId}`)));
+      button.addEventListener("click", () => go(`/inventory/${run.runId}`));
       dom.inventoryRuns.appendChild(button);
     }
-    if (!selectedRunId) {
-      dom.inventoryDetail.hidden = true;
-      return;
-    }
-    const progress = await callApi("inventory.progress", { runId: selectedRunId });
-    if (progress.outcome !== "success" || !progress.data) {
-      setText(dom.inventoryMessage, outcomeMessage(progress));
-      return;
-    }
-    const current = progress.data;
+  }
+
+  function paintInventoryDetail(current, unchecked, checked, history) {
     dom.inventoryDetail.hidden = false;
     const rate = current.progressRate == null ? "対象なし" : `${current.progressRate}%`;
     setText(dom.inventorySummary, `${current.run.name} ${current.run.status} 対象${current.targetCount} 確認済み${current.checkedCount} 未確認${current.uncheckedCount} 進捗${rate}`);
     dom.inventoryStartButton.hidden = current.run.status !== "DRAFT";
     dom.inventoryCloseButton.hidden = current.run.status !== "OPEN";
     dom.inventoryAcknowledge.parentElement.hidden = current.run.status !== "OPEN";
-    const unchecked = await callApi("inventory.targets", { runId: selectedRunId, view: "unchecked" });
-    const checked = await callApi("inventory.targets", { runId: selectedRunId, view: "checked" });
-    const history = await callApi("inventory.history", { runId: selectedRunId });
     replace(dom.inventoryUnchecked, ...linesFor(unchecked));
     replace(dom.inventoryChecked, ...linesFor(checked));
     replace(dom.inventoryHistory, ...(history.outcome === "success" && history.data ? history.data.items : []).map((item) => textLine(`${item.createdAt} ${item.assetNo} ${item.condition} ${item.note || ""}`)));
+  }
+
+  async function openInventory(runId) {
+    if (!dom.inventoryRuns) {
+      return;
+    }
+    const token = beginView();
+    showOnly("inventory");
+    setText(dom.pageTitle, "棚卸し管理");
+    selectedRunId = runId || "";
+    const key = selectedRunId;
+    const cached = screenCache.inventory.get(key);
+    if (cached) {
+      paintInventoryRuns(cached.listed);
+      if (!selectedRunId) {
+        dom.inventoryDetail.hidden = true;
+        return;
+      }
+      paintInventoryDetail(cached.progress.data, cached.unchecked, cached.checked, cached.history);
+      return;
+    }
+    setText(dom.inventoryMessage, "読み込んでいます。");
+    const listed = await callApi("inventory.progress", {});
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (listed.outcome !== "success" || !listed.data) {
+      setText(dom.inventoryMessage, outcomeMessage(listed));
+      return;
+    }
+    paintInventoryRuns(listed);
+    if (!selectedRunId) {
+      dom.inventoryDetail.hidden = true;
+      screenCache.inventory.set(key, { listed });
+      setText(dom.inventoryMessage, "");
+      return;
+    }
+    const progress = await callApi("inventory.progress", { runId: selectedRunId });
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (progress.outcome !== "success" || !progress.data) {
+      setText(dom.inventoryMessage, outcomeMessage(progress));
+      return;
+    }
+    const [unchecked, checked, history] = await Promise.all([
+      callApi("inventory.targets", { runId: selectedRunId, view: "unchecked" }),
+      callApi("inventory.targets", { runId: selectedRunId, view: "checked" }),
+      callApi("inventory.history", { runId: selectedRunId }),
+    ]);
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (unchecked.outcome === "success" && checked.outcome === "success" && history.outcome === "success") {
+      screenCache.inventory.set(key, { listed, progress, unchecked, checked, history });
+    }
+    paintInventoryDetail(progress.data, unchecked, checked, history);
+    setText(dom.inventoryMessage, "");
   }
 
   function linesFor(result) {
@@ -785,10 +939,14 @@ export function bindAdminPage(dom, options) {
       const button = (options.createElement || document.createElement).call(document, "button");
       button.type = "button";
       button.textContent = `${item.assetNo} ${item.name} ${item.checked ? item.latestCondition : "未確認"}`;
-      button.addEventListener("click", () => guard(async () => {
+      button.addEventListener("click", async () => {
+        const token = viewToken;
         const history = await callApi("inventory.history", { runId: selectedRunId, assetId: item.assetId });
+        if (token !== viewToken) {
+          return;
+        }
         replace(dom.inventoryHistory, ...(history.data && history.data.items ? history.data.items : []).map((entry) => textLine(`${entry.createdAt} ${entry.condition} ${entry.note || ""}`)));
-      }));
+      });
       return button;
     });
   }
@@ -822,6 +980,7 @@ export function bindAdminPage(dom, options) {
       return;
     }
     input.value = "";
+    clearFetched();
     await openEdit(asset.assetId);
     setText(dom.formResult, "ファイルを登録しました。");
   }
@@ -834,8 +993,12 @@ export function bindAdminPage(dom, options) {
       const button = createElement("button");
       button.type = "button";
       button.textContent = `${item.kind} ${item.originalName || ""} ${item.lifecycle}`;
-      button.addEventListener("click", () => guard(async () => {
+      button.addEventListener("click", async () => {
+        const token = viewToken;
         const result = await callApi("attachment.read", { attachmentId: item.attachmentId });
+        if (token !== viewToken) {
+          return;
+        }
         if (result.outcome !== "success" || !result.data) {
           setText(dom.formResult, outcomeMessage(result));
           return;
@@ -851,7 +1014,7 @@ export function bindAdminPage(dom, options) {
         }
         const url = URL.createObjectURL(new Blob([bytes], { type: result.data.mimeType }));
         window.open(url, "_blank", "noopener");
-      }));
+      });
       return button;
     });
     replace(dom.attachmentList, ...(buttons.length ? buttons : [textLine("添付なし")]));
@@ -863,15 +1026,27 @@ export function bindAdminPage(dom, options) {
       setText(dom.notice, "印刷する資産を選択してください。");
       return;
     }
+    const token = beginView();
     showOnly("print");
     setText(dom.pageTitle, `QRラベル ${payloads.length}件`);
     replace(dom.printSheet);
-    for (const payload of payloads) {
-      const result = await callApi("asset.detail", { assetId: payload.slice("INV1:".length) });
-      if (result.outcome !== "success" || !result.data) {
+    const records = await Promise.all(payloads.map(async (payload) => {
+      const assetId = payload.slice("INV1:".length);
+      const known = knownAssets.get(assetId);
+      if (known && known.assetNo && known.name) {
+        return known;
+      }
+      const result = await callApi("asset.detail", { assetId });
+      return result.outcome === "success" && result.data ? result.data.asset : null;
+    }));
+    if (!viewCurrent(token)) {
+      return;
+    }
+    for (const record of records) {
+      if (!record) {
         continue;
       }
-      const accepted = acceptQrPayload(result.data.asset.assetId, result.data.qr);
+      const accepted = acceptQrPayload(record.assetId, `INV1:${record.assetId}`);
       if (!accepted.ok) {
         continue;
       }
@@ -880,9 +1055,13 @@ export function bindAdminPage(dom, options) {
       const canvas = createElement("canvas");
       const number = createElement("p");
       const name = createElement("p");
-      setText(number, result.data.asset.assetNo);
-      setText(name, result.data.asset.name);
-      drawQrCanvas(canvas, encodeQr(options.qrcode || globalThis.qrcode, accepted.value));
+      setText(number, record.assetNo);
+      setText(name, record.name);
+      try {
+        drawQrCanvas(canvas, encodeQr(options.qrcode || globalThis.qrcode, accepted.value));
+      } catch {
+        continue;
+      }
       label.appendChild(canvas);
       label.appendChild(number);
       label.appendChild(name);
@@ -894,12 +1073,30 @@ export function bindAdminPage(dom, options) {
     if (!dom.disposalPlanned) {
       return;
     }
+    const token = beginView();
     showOnly("disposal");
     setText(dom.pageTitle, "廃棄管理");
-    const planned = await callApi("disposal.list", { view: "planned" });
-    const history = await callApi("disposal.list", { view: "completed" });
+    if (screenCache.disposal) {
+      replace(dom.disposalPlanned, ...disposalLines(screenCache.disposal.planned, true));
+      replace(dom.disposalHistory, ...disposalLines(screenCache.disposal.history, false));
+      return;
+    }
+    setText(dom.disposalMessage, "読み込んでいます。");
+    const [planned, history] = await Promise.all([
+      callApi("disposal.list", { view: "planned" }),
+      callApi("disposal.list", { view: "completed" }),
+    ]);
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (planned.outcome === "success" && history.outcome === "success") {
+      screenCache.disposal = { planned, history };
+    }
     replace(dom.disposalPlanned, ...disposalLines(planned, true));
     replace(dom.disposalHistory, ...disposalLines(history, false));
+    if (dom.disposalMessage && dom.disposalMessage.textContent === "読み込んでいます。") {
+      setText(dom.disposalMessage, "");
+    }
   }
 
   function disposalLines(result, selectable) {
@@ -952,6 +1149,7 @@ export function bindAdminPage(dom, options) {
     if (result.outcome === "success") {
       disposalAsset = null;
       dom.disposalForm.hidden = true;
+      clearFetched();
       await openDisposal();
     }
   }
@@ -1008,7 +1206,9 @@ export function bindAdminPage(dom, options) {
     const result = await callApi(mode === "edit" ? "asset.update" : "asset.create", built.payload, requestId);
     if (result.outcome === "success" && result.data && result.data.asset) {
       mutation = { status: "success", requestId, payload: built.payload };
+      clearFetched();
       asset = result.data.asset;
+      knownAssets.set(asset.assetId, asset);
       mode = "edit";
       fillForm(asset);
       dom.openQrButton.hidden = false;
@@ -1044,26 +1244,38 @@ export function bindAdminPage(dom, options) {
     });
   }
 
-  dom.loginButton.addEventListener("click", () => guard(async () => {
+  dom.loginButton.addEventListener("click", async () => {
+    if (busy) {
+      return;
+    }
     if (!apiEndpoint) {
       setText(dom.loginMessage, "APIの接続先が未設定です。環境設定へ登録してください。この画面からURLは入力できません。");
       return;
     }
     const password = dom.adminPassword.value;
     dom.adminPassword.value = "";
-    const result = await client().loginAdmin(password);
-    if (result.outcome !== "success" || !result.data || result.data.role !== "ADMIN") {
-      if (result.data && result.data.role && result.data.role !== "ADMIN") {
-        await client().logout();
-        showLogin("管理者の画面です。作業者のセッションでは開けません。");
+    setBusy(true);
+    let entered = false;
+    try {
+      const result = await client().loginAdmin(password);
+      if (result.outcome !== "success" || !result.data || result.data.role !== "ADMIN") {
+        if (result.data && result.data.role && result.data.role !== "ADMIN") {
+          await client().logout();
+          showLogin("管理者の画面です。作業者のセッションでは開けません。");
+          return;
+        }
+        setText(dom.loginMessage, outcomeMessage(result) || "ログインできませんでした。");
         return;
       }
-      setText(dom.loginMessage, outcomeMessage(result) || "ログインできませんでした。");
-      return;
+      showShell();
+      entered = true;
+    } finally {
+      setBusy(false);
     }
-    showShell();
-    await go("/dashboard");
-  }));
+    if (entered) {
+      await go("/dashboard");
+    }
+  });
 
   dom.logoutButton.addEventListener("click", () => guard(async () => {
     const result = await client().logout();
@@ -1074,20 +1286,21 @@ export function bindAdminPage(dom, options) {
     masters = null;
     asset = null;
     mutation = null;
+    clearFetched();
     showLogin("ログアウトしました。");
   }));
 
-  dom.navDashboard.addEventListener("click", () => guard(() => go("/dashboard")));
-  dom.navAssets.addEventListener("click", () => guard(() => go("/assets")));
-  dom.navNew.addEventListener("click", () => guard(() => go("/assets/new")));
+  dom.navDashboard.addEventListener("click", () => go("/dashboard"));
+  dom.navAssets.addEventListener("click", () => go("/assets"));
+  dom.navNew.addEventListener("click", () => go("/assets/new"));
   if (dom.navSettings) {
-    dom.navSettings.addEventListener("click", () => guard(() => go("/settings")));
+    dom.navSettings.addEventListener("click", () => go("/settings"));
   }
   if (dom.navInventory) {
-    dom.navInventory.addEventListener("click", () => guard(() => go("/inventory")));
+    dom.navInventory.addEventListener("click", () => go("/inventory"));
   }
   if (dom.navDisposal) {
-    dom.navDisposal.addEventListener("click", () => guard(() => go("/disposal")));
+    dom.navDisposal.addEventListener("click", () => go("/disposal"));
   }
   if (dom.clearSelectionButton) {
     dom.clearSelectionButton.addEventListener("click", () => {
@@ -1099,7 +1312,7 @@ export function bindAdminPage(dom, options) {
     });
   }
   if (dom.printSelectedButton) {
-    dom.printSelectedButton.addEventListener("click", () => guard(() => openBulkPrint()));
+    dom.printSelectedButton.addEventListener("click", () => openBulkPrint());
   }
   if (dom.photoUpload) {
     dom.photoUpload.addEventListener("click", () => guard(() => uploadCurrentFile(dom.photoFile, "PHOTO", "image/jpeg")));
@@ -1232,24 +1445,24 @@ export function bindAdminPage(dom, options) {
       setText(dom.settingsMessage, outcomeMessage(result));
     }));
   }
-  dom.searchButton.addEventListener("click", () => guard(async () => {
+  dom.searchButton.addEventListener("click", async () => {
     listState = searchFilters(readFilters());
     await openList();
-  }));
-  dom.pagePrev.addEventListener("click", () => guard(async () => {
+  });
+  dom.pagePrev.addEventListener("click", async () => {
     if (listState.page <= 1) {
       return;
     }
     listState = { ...listState, page: listState.page - 1 };
     await openList();
-  }));
-  dom.pageNext.addEventListener("click", () => guard(async () => {
+  });
+  dom.pageNext.addEventListener("click", async () => {
     if (listState.page * PAGE_SIZE >= listTotal) {
       return;
     }
     listState = { ...listState, page: listState.page + 1 };
     await openList();
-  }));
+  });
   dom.filters.categoryId.addEventListener("change", () => refreshFilterMasters());
   dom.category.addEventListener("change", () => {
     refreshFormMasters({ itemTypeId: "" });
@@ -1276,9 +1489,10 @@ export function bindAdminPage(dom, options) {
       return;
     }
     mutation = null;
+    screenCache.details.delete(asset.assetId);
     await openEdit(asset.assetId);
   }));
-  dom.openQrButton.addEventListener("click", () => guard(() => go(`/assets/${asset.assetId}/print`)));
+  dom.openQrButton.addEventListener("click", () => go(`/assets/${asset.assetId}/print`));
   dom.printButton.addEventListener("click", () => {
     if (options.print) {
       options.print();
@@ -1286,7 +1500,7 @@ export function bindAdminPage(dom, options) {
     }
     window.print();
   });
-  dom.backDetailButton.addEventListener("click", () => guard(() => go(`/assets/${printAssetId}`)));
+  dom.backDetailButton.addEventListener("click", () => go(`/assets/${printAssetId}`));
 
   showLogin("");
   const ready = boot();
@@ -1361,15 +1575,13 @@ export function bindAdminPage(dom, options) {
         : (session ? "管理者の画面です。作業者のセッションでは開けません。" : ""));
       return;
     }
-    await guard(async () => {
-      const confirmed = await client().confirmSession();
-      if (confirmed.outcome !== "success" || !confirmed.data || confirmed.data.role !== "ADMIN") {
-        showLogin(outcomeMessage(confirmed));
-        return;
-      }
-      showShell();
-      await openRoute(options.hash || "#/dashboard");
-    });
+    const confirmed = await client().confirmSession();
+    if (confirmed.outcome !== "success" || !confirmed.data || confirmed.data.role !== "ADMIN") {
+      showLogin(outcomeMessage(confirmed));
+      return;
+    }
+    showShell();
+    await openRoute(options.hash || "#/dashboard");
   }
 
   return { ready, setText, renderUrl };

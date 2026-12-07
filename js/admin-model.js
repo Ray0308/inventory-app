@@ -325,8 +325,10 @@ export async function loadAssetSummary(fetchPage) {
   }
   const pageCount = total === 0 ? 1 : Math.ceil(total / pageSize);
   const pages = [first.data];
-  for (let page = 2; page <= pageCount; page += 1) {
-    const next = await fetchPage(page);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) => fetchPage(index + 2)),
+  );
+  for (const next of rest) {
     if (!next || next.outcome !== "success" || !next.data) {
       return { ok: false, reason: "fetch_failed" };
     }

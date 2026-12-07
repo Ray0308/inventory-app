@@ -24,6 +24,8 @@ export function bindWorkerPage(dom, options = {}) {
   let pending = null;
   let camera = null;
   let photoBase64 = "";
+  let homeToken = 0;
+  let homeCache = null;
 
   function setText(node, value) {
     if (node) {
@@ -74,16 +76,9 @@ export function bindWorkerPage(dom, options = {}) {
     }
   }
 
-  async function openHome() {
-    show("home");
-    const result = await callApi("inventory.activeRun", {});
-    if (result.outcome !== "success") {
-      setText(dom.runMessage, outcomeMessage(result));
-      dom.scanButton.disabled = true;
-      return;
-    }
-    run = result.data.run;
-    inPeriod = result.data.inPeriod === true;
+  function paintHome(data) {
+    run = data.run;
+    inPeriod = data.inPeriod === true;
     if (!run) {
       setText(dom.runMessage, "実施中の棚卸しはありません。");
       dom.scanButton.disabled = true;
@@ -93,6 +88,29 @@ export function bindWorkerPage(dom, options = {}) {
     setText(dom.runMessage, inPeriod
       ? `${run.name}（${run.startDate} から ${run.endDate}）`
       : `${run.name} は期間外です。確認は登録できません。`);
+  }
+
+  async function openHome() {
+    const token = homeToken + 1;
+    homeToken = token;
+    show("home");
+    if (homeCache) {
+      paintHome(homeCache);
+    } else {
+      setText(dom.runMessage, "読み込んでいます。");
+      dom.scanButton.disabled = true;
+    }
+    const result = await callApi("inventory.activeRun", {});
+    if (token !== homeToken) {
+      return;
+    }
+    if (result.outcome !== "success" || !result.data) {
+      setText(dom.runMessage, outcomeMessage(result));
+      dom.scanButton.disabled = true;
+      return;
+    }
+    homeCache = result.data;
+    paintHome(result.data);
   }
 
   async function lookup(payload) {
@@ -234,6 +252,8 @@ export function bindWorkerPage(dom, options = {}) {
   });
   dom.logoutButton.addEventListener("click", async () => {
     stopCamera();
+    homeCache = null;
+    homeToken += 1;
     await client().logout();
     show("login");
   });
