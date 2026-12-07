@@ -1,0 +1,7 @@
+name: jsqr
+version: 1.4.0
+license: Apache-2.0
+distribution: https://registry.npmjs.org/jsqr/-/jsqr-1.4.0.tgz
+source: https://github.com/cozmo/jsQR
+file: package/dist/jsQR.js
+purpose: 生成したQRの復号確認。画面の常時読み込みには使わない。

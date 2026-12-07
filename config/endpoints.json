@@ -1,0 +1,8 @@
+{
+  "development": {
+    "apiUrl": "https://script.google.com/macros/s/AKfycbz7qdgvC5uZHaBcdTHUeMPSyY54bxI8dCHbUsnztOCCvx_M9IRhmo47e9VhG6dIV88u/exec"
+  },
+  "production": {
+    "apiUrl": "https://script.google.com/macros/s/AKfycbz7qdgvC5uZHaBcdTHUeMPSyY54bxI8dCHbUsnztOCCvx_M9IRhmo47e9VhG6dIV88u/exec"
+  }
+}

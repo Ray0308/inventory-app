@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>資産管理</title>
+  <link rel="stylesheet" href="assets/css/admin.css">
+</head>
+<body>
+  <section id="login-view">
+    <form id="login-form" class="panel">
+      <h1>管理者ログイン</h1>
+      <p>管理者パスワードで入ります。未ログインの間は管理機能を表示しません。</p>
+      <p id="setup-message"></p>
+      <label>管理者パスワード
+        <input id="admin-password" name="admin-password" type="password" autocomplete="off" required>
+      </label>
+      <button id="login-button" type="button">ログイン</button>
+      <button id="forgot-button" type="button">パスワードを忘れた場合</button>
+      <p id="login-message" role="status"></p>
+    </form>
+    <form id="reset-form" class="panel" hidden>
+      <h1>パスワード再設定</h1>
+      <p>メールのリンクから開いた場合だけ、新しいパスワードを設定できます。</p>
+      <label>新しいパスワード
+        <input id="reset-password" type="password" autocomplete="off">
+      </label>
+      <label>新しいパスワード（確認）
+        <input id="reset-confirm" type="password" autocomplete="off">
+      </label>
+      <button id="reset-button" type="button">パスワードを設定</button>
+      <button id="reset-back-button" type="button">ログインへ戻る</button>
+      <p id="reset-message" role="status"></p>
+    </form>
+  </section>
+  <div id="app-view" hidden>
+    <aside id="sidebar" class="sidebar app-chrome">
+      <p class="brand">棚卸しツール</p>
+      <nav aria-label="管理メニュー">
+        <button id="nav-dashboard" type="button">ダッシュボード</button>
+        <button id="nav-assets" type="button">資産一覧</button>
+        <button id="nav-new" type="button">新規登録</button>
+        <button id="nav-inventory" type="button">棚卸し管理</button>
+        <button id="nav-disposal" type="button">廃棄管理</button>
+        <button id="nav-settings" type="button">システム設定</button>
+      </nav>
+    </aside>
+    <div class="workspace">
+      <header class="app-chrome">
+        <h1 id="page-title">ダッシュボード</h1>
+        <p id="session-label"></p>
+        <button id="logout-button" type="button">ログアウト</button>
+      </header>
+      <p id="loading" class="no-print" hidden>処理中です。</p>
+      <p id="notice" class="no-print" role="status"></p>
+      <p id="alert" class="no-print" role="alert"></p>
+      <section id="view-dashboard" class="view">
+        <p id="dashboard-note"></p>
+        <p id="inventory-progress"></p>
+        <dl id="dashboard-stats">
+          <div><dt>登録資産数</dt><dd id="stat-registered"></dd></div>
+          <div><dt>有効資産数</dt><dd id="stat-active"></dd></div>
+          <div><dt>A 問題なし</dt><dd id="stat-a"></dd></div>
+          <div><dt>B 整備必要・整備可能</dt><dd id="stat-b"></dd></div>
+          <div><dt>C 整備不可・交換推奨</dt><dd id="stat-c"></dd></div>
+          <div><dt>D 故障・使用不可</dt><dd id="stat-d"></dd></div>
+          <div><dt>F 廃棄予定</dt><dd id="stat-f"></dd></div>
+          <div><dt>廃棄済み</dt><dd id="stat-disposed"></dd></div>
+        </dl>
+      </section>
+      <section id="view-list" class="view" hidden>
+        <form id="search-form" class="filters no-print">
+          <label>資産番号
+            <input id="filter-asset-no" type="text" autocomplete="off">
+          </label>
+          <label>資産名
+            <input id="filter-name" type="text" autocomplete="off">
+          </label>
+          <label>カテゴリ
+            <select id="filter-category"></select>
+          </label>
+          <label>品目区分
+            <select id="filter-item-type"></select>
+          </label>
+          <label>保管場所
+            <select id="filter-location"></select>
+          </label>
+          <label>状態評価
+            <select id="filter-condition"></select>
+          </label>
+          <label>ライフサイクル
+            <select id="filter-lifecycle"></select>
+          </label>
+          <button id="search-button" type="button">検索</button>
+          <button id="print-selected-button" type="button">選択したQRを印刷</button>
+          <button id="clear-selection-button" type="button">選択解除</button>
+          <p id="selection-count"></p>
+        </form>
+        <p id="list-message"></p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>資産番号</th>
+                <th>資産名</th>
+                <th>カテゴリ</th>
+                <th>品目区分</th>
+                <th>保管場所</th>
+                <th>状態評価</th>
+                <th>ライフサイクル</th>
+                <th>更新日時</th>
+                <th class="no-print">操作</th>
+              </tr>
+            </thead>
+            <tbody id="list-body"></tbody>
+          </table>
+        </div>
+        <div class="pager no-print">
+          <button id="page-prev" type="button">前へ</button>
+          <p id="page-label"></p>
+          <button id="page-next" type="button">次へ</button>
+        </div>
+      </section>
+      <section id="view-form" class="view" hidden>
+        <dl id="readonly-block" class="readonly" hidden>
+          <div><dt>資産番号</dt><dd id="readonly-asset-no"></dd></div>
+          <div><dt>内部資産ID</dt><dd id="readonly-asset-id"></dd></div>
+          <div><dt>登録日時</dt><dd id="readonly-created"></dd></div>
+          <div><dt>ライフサイクル</dt><dd id="readonly-lifecycle"></dd></div>
+        </dl>
+        <form id="asset-form" class="panel">
+          <label class="required">カテゴリ
+            <select id="field-category" required></select>
+          </label>
+          <label class="required">品目区分
+            <select id="field-item-type" required></select>
+          </label>
+          <label class="required">資産名
+            <input id="field-name" type="text" maxlength="200" required>
+          </label>
+          <label class="required">保管場所
+            <select id="field-location" required></select>
+          </label>
+          <label id="field-detail-wrap" class="required" hidden>保管場所詳細
+            <input id="field-detail" type="text" maxlength="500">
+          </label>
+          <label class="required">状態評価
+            <select id="field-condition" required></select>
+          </label>
+          <label class="required">入手方法
+            <select id="field-acquisition" required></select>
+          </label>
+          <label>入手日
+            <input id="field-date" type="date">
+          </label>
+          <label>入手年月
+            <input id="field-month" type="month">
+          </label>
+          <label class="check">
+            <input id="field-unknown" type="checkbox">
+            入手年月は不明
+          </label>
+          <label>入手元
+            <input id="field-source" type="text" maxlength="500">
+          </label>
+          <label>購入URL
+            <input id="field-url" type="url" maxlength="2000" autocomplete="off" spellcheck="false">
+          </label>
+          <label>備考
+            <textarea id="field-note" maxlength="2000"></textarea>
+          </label>
+          <ul id="form-errors"></ul>
+          <p id="form-result"></p>
+          <div class="actions no-print">
+            <button id="save-button" type="button">登録する</button>
+            <button id="discard-button" type="button" hidden>要求を破棄してやり直す</button>
+            <button id="reload-button" type="button" hidden>最新を再取得</button>
+            <button id="open-qr-button" type="button" hidden>QRを表示</button>
+          </div>
+        </form>
+        <section id="attachment-panel" class="panel" hidden>
+          <h2>写真とPDF</h2>
+          <p>PDFは領収書、購入証明書、その他の関連書類です。作業者には公開しません。</p>
+          <label>写真
+            <input id="photo-file" type="file" accept="image/jpeg,image/*">
+          </label>
+          <button id="photo-upload" type="button">写真を追加</button>
+          <img id="photo-preview" alt="">
+          <label>PDF
+            <input id="pdf-file" type="file" accept="application/pdf">
+          </label>
+          <button id="pdf-upload" type="button">PDFを追加</button>
+          <div id="attachment-list"></div>
+        </section>
+      </section>
+      <section id="view-inventory" class="view" hidden>
+        <form class="panel">
+          <h2>期間の作成</h2>
+          <label>名称
+            <input id="inventory-name" type="text" autocomplete="off">
+          </label>
+          <label>開始日
+            <input id="inventory-start" type="date">
+          </label>
+          <label>終了日
+            <input id="inventory-end" type="date">
+          </label>
+          <button id="inventory-create" type="button">期間を作成</button>
+        </form>
+        <div id="inventory-runs"></div>
+        <section id="inventory-detail" class="panel" hidden>
+          <p id="inventory-summary"></p>
+          <button id="inventory-start-button" type="button">棚卸しを開始</button>
+          <label><input id="inventory-acknowledge" type="checkbox">未確認が残っていても終了する</label>
+          <button id="inventory-close-button" type="button">棚卸しを終了</button>
+          <h2>未確認</h2>
+          <div id="inventory-unchecked"></div>
+          <h2>確認済み</h2>
+          <div id="inventory-checked"></div>
+          <h2>確認履歴</h2>
+          <div id="inventory-history"></div>
+        </section>
+        <p id="inventory-message" role="status"></p>
+      </section>
+      <section id="view-settings" class="view" hidden>
+        <form id="settings-password-form" class="panel">
+          <h2>管理者パスワード</h2>
+          <label>現在のパスワード
+            <input id="current-password" type="password" autocomplete="off">
+          </label>
+          <label>新しいパスワード
+            <input id="new-password" type="password" autocomplete="off">
+          </label>
+          <label>新しいパスワード（確認）
+            <input id="confirm-password" type="password" autocomplete="off">
+          </label>
+          <button id="change-password-button" type="button">パスワードを変更</button>
+        </form>
+        <form id="settings-pin-form" class="panel">
+          <h2>作業者PIN</h2>
+          <label>新しいPIN
+            <input id="new-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+          </label>
+          <label>新しいPIN（確認）
+            <input id="confirm-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+          </label>
+          <button id="change-pin-button" type="button">PINを変更</button>
+        </form>
+        <section class="panel">
+          <h2>セッション</h2>
+          <button id="revoke-button" type="button">全セッションを失効</button>
+        </section>
+        <section class="panel">
+          <h2>管理者通知先</h2>
+          <p id="settings-email">未設定</p>
+          <p>通知先の変更は、GASの所有者だけがScript Propertiesで行います。</p>
+        </section>
+        <p id="settings-message" role="status"></p>
+      </section>
+      <section id="view-disposal" class="view" hidden>
+        <h2>廃棄予定</h2>
+        <div id="disposal-planned"></div>
+        <form id="disposal-form" class="panel" hidden>
+          <p id="disposal-target"></p>
+          <label>廃棄日
+            <input id="disposal-date" type="date">
+          </label>
+          <label>廃棄方法
+            <input id="disposal-method" type="text" autocomplete="off">
+          </label>
+          <label>理由・備考
+            <input id="disposal-note" type="text" autocomplete="off">
+          </label>
+          <label>廃棄証明PDF
+            <input id="disposal-file" type="file" accept="application/pdf">
+          </label>
+          <label><input id="disposal-confirm" type="checkbox">廃棄完了することを確認しました</label>
+          <button id="disposal-complete" type="button">廃棄完了</button>
+        </form>
+        <h2>廃棄履歴</h2>
+        <div id="disposal-history"></div>
+        <p id="disposal-message" role="status"></p>
+      </section>
+      <section id="view-print" class="view" hidden>
+        <div id="print-sheet"></div>
+        <div class="qr-label">
+          <canvas id="qr-canvas" width="180" height="180"></canvas>
+          <p id="print-asset-no"></p>
+          <p id="print-asset-name"></p>
+        </div>
+        <p id="print-message" class="no-print"></p>
+        <div class="actions no-print">
+          <button id="print-button" type="button">印刷</button>
+          <button id="back-detail-button" type="button">詳細へ戻る</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="vendor/qrcode-generator/qrcode.js"></script>
+  <script type="module" src="js/admin-page.js"></script>
+</body>
+</html>

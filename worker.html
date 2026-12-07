@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>棚卸し作業</title>
+  <link rel="stylesheet" href="assets/css/worker.css">
+</head>
+<body>
+  <section id="login-view" class="panel">
+    <h1>作業者ログイン</h1>
+    <p>共通の4桁PINで入ります。APIのURLは環境設定から読みます。</p>
+    <p id="setup-message"></p>
+    <label>作業者PIN
+      <input id="worker-pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+    </label>
+    <button id="login-button" type="button">ログイン</button>
+    <p id="login-message" role="status"></p>
+  </section>
+  <section id="home-view" class="panel" hidden>
+    <h1>棚卸し</h1>
+    <p id="run-message"></p>
+    <button id="scan-button" type="button">QRを読み取る</button>
+    <button id="logout-button" type="button">ログアウト</button>
+  </section>
+  <section id="scan-view" class="panel" hidden>
+    <h1>QR読み取り</h1>
+    <video id="camera-video" playsinline autoplay muted></video>
+    <canvas id="camera-canvas" hidden></canvas>
+    <p id="scan-message" role="status"></p>
+    <button id="camera-button" type="button">カメラを起動</button>
+    <label>画像から読み取る
+      <input id="image-input" type="file" accept="image/*">
+    </label>
+    <label>資産番号
+      <input id="asset-no-input" type="text" autocomplete="off">
+    </label>
+    <button id="asset-no-button" type="button">番号で確認</button>
+    <button id="scan-back-button" type="button">戻る</button>
+  </section>
+  <section id="confirm-view" class="panel" hidden>
+    <h1>資産確認</h1>
+    <dl>
+      <div><dt>資産番号</dt><dd id="asset-no"></dd></div>
+      <div><dt>資産名</dt><dd id="asset-name"></dd></div>
+      <div><dt>カテゴリ</dt><dd id="asset-category"></dd></div>
+      <div><dt>品目区分</dt><dd id="asset-item-type"></dd></div>
+      <div><dt>保管場所</dt><dd id="asset-location"></dd></div>
+      <div><dt>現在の状態</dt><dd id="asset-condition"></dd></div>
+    </dl>
+    <div class="conditions" id="condition-choices"></div>
+    <label>備考
+      <input id="check-note" type="text" autocomplete="off">
+    </label>
+    <label>写真
+      <input id="photo-input" type="file" accept="image/*" capture="environment">
+    </label>
+    <img id="photo-preview" alt="">
+    <button id="photo-clear-button" type="button">写真を外す</button>
+    <button id="save-button" type="button">登録</button>
+    <button id="resend-button" type="button" hidden>同じ内容で再送</button>
+    <button id="confirm-back-button" type="button">読み取りへ戻る</button>
+    <p id="confirm-message" role="status"></p>
+  </section>
+  <script src="vendor/jsQR/jsQR.js"></script>
+  <script type="module" src="js/worker-page.js"></script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+:root {
+  --label-width: 60mm;
+  --label-height: 40mm;
+  --ink: #17202a;
+  --muted: #52616f;
+  --line: #d0d7de;
+  --paper: #ffffff;
+  --canvas: #f3f5f7;
+  --primary: #1f4e79;
+  --primary-ink: #ffffff;
+  --danger: #8a2a2a;
+  --ok: #1e6b45;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--canvas);
+  font-family: "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  line-height: 1.5;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  min-height: 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: var(--paper);
+}
+
+button {
+  padding: 0.4rem 0.8rem;
+  background: var(--primary);
+  color: var(--primary-ink);
+  border-color: var(--primary);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  padding: 0.4rem 0.55rem;
+}
+
+textarea {
+  min-height: 6rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-weight: 600;
+}
+
+label.required::before {
+  content: "必須";
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
+label.check {
+  flex-direction: row;
+  align-items: center;
+  font-weight: 500;
+}
+
+label.check input {
+  width: auto;
+}
+
+#login-view {
+  max-width: 32rem;
+  margin: 2rem auto;
+  padding: 1rem;
+}
+
+#app-view {
+  display: grid;
+  grid-template-columns: 14rem 1fr;
+  min-height: 100vh;
+}
+
+#app-view[hidden],
+[hidden] {
+  display: none !important;
+}
+
+.sidebar {
+  padding: 1rem;
+  background: #14344f;
+  color: #f7f9fb;
+}
+
+.sidebar button {
+  display: block;
+  width: 100%;
+  margin: 0.4rem 0;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.brand {
+  margin: 0 0 1rem;
+  font-weight: 700;
+}
+
+.workspace {
+  padding: 1rem 1.25rem 2rem;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+#session-label {
+  margin: 0;
+  color: var(--muted);
+}
+
+.panel,
+.filters,
+table,
+dl {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.panel,
+.filters {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.filters {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: end;
+  margin-bottom: 1rem;
+}
+
+#dashboard-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+#dashboard-stats div {
+  margin: 0;
+}
+
+#dashboard-stats dd {
+  margin: 0.2rem 0 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.readonly {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.readonly dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+#notice { color: var(--ok); }
+#alert,
+#login-message,
+#form-errors { color: var(--danger); }
+
+.pager,
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.qr-label {
+  width: var(--label-width);
+  min-height: var(--label-height);
+  padding: 2mm;
+  background: #fff;
+  color: #000;
+  border: 0.2mm solid #000;
+}
+
+.qr-label p {
+  margin: 1mm 0 0;
+  font-size: 9pt;
+  overflow-wrap: anywhere;
+}
+
+.qr-label canvas {
+  width: 28mm;
+  height: 28mm;
+}
+
+@media (max-width: 800px) {
+  #app-view { grid-template-columns: 1fr; }
+  .sidebar nav { display: flex; gap: 0.4rem; }
+  .sidebar button { width: auto; }
+}
+
+@media print {
+  body { background: #fff; }
+  .app-chrome,
+  .no-print,
+  #login-view,
+  .view:not(#view-print) {
+    display: none !important;
+  }
+  #app-view { display: block !important; }
+  #view-print { display: block !important; }
+  .qr-label { border-color: #000; break-after: page; }
+  .qr-label:last-child { break-after: auto; }
+}

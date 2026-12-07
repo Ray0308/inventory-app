@@ -1,0 +1,402 @@
+import { createAuthClient, SESSION_KEY } from "./auth.js";
+import { createApiRequest, createRequestId, postApiRequest } from "./api.js";
+import { outcomeMessage } from "./admin-model.js";
+import { resolveConfiguredEndpoint } from "./endpoint-config.js";
+import { validateAssetNo } from "./validate.js";
+import { createCameraReader, scanImageData } from "./qr-scan.js";
+
+const CONDITIONS = [
+  ["A", "A：問題なし"],
+  ["B", "B：整備必要・整備可能"],
+  ["C", "C：整備不可・交換推奨"],
+  ["D", "D：故障・使用不可"],
+  ["F", "F：廃棄予定"],
+];
+
+export function bindWorkerPage(dom, options = {}) {
+  const clock = options.clock || (() => Date.now());
+  const nextRequestId = options.createRequestId || createRequestId;
+  let apiEndpoint = "";
+  let run = null;
+  let inPeriod = false;
+  let asset = null;
+  let condition = "";
+  let pending = null;
+  let camera = null;
+  let photoBase64 = "";
+
+  function setText(node, value) {
+    if (node) {
+      node.textContent = value == null ? "" : String(value);
+    }
+  }
+
+  function show(name) {
+    dom.login.hidden = name !== "login";
+    dom.home.hidden = name !== "home";
+    dom.scan.hidden = name !== "scan";
+    dom.confirm.hidden = name !== "confirm";
+    if (name !== "scan") {
+      stopCamera();
+    }
+  }
+
+  function client() {
+    return createAuthClient({
+      endpoint: apiEndpoint,
+      storage: options.storage,
+      fetchImpl: options.fetchImpl,
+      now: clock,
+      timeoutMs: 30000,
+    });
+  }
+
+  async function callApi(action, payload, requestId) {
+    const session = client().currentSession();
+    if (!session || session.role !== "WORKER") {
+      show("login");
+      setText(dom.loginMessage, "作業者としてログインしてください。");
+      return { outcome: "business_error", error: { code: "UNAUTHENTICATED" } };
+    }
+    const request = createApiRequest({ action, payload, token: session.token, requestId });
+    return postApiRequest({
+      endpoint: apiEndpoint,
+      request,
+      fetchImpl: options.fetchImpl,
+      timeoutMs: 30000,
+    });
+  }
+
+  function stopCamera() {
+    if (camera) {
+      camera.stop();
+      camera = null;
+    }
+  }
+
+  async function openHome() {
+    show("home");
+    const result = await callApi("inventory.activeRun", {});
+    if (result.outcome !== "success") {
+      setText(dom.runMessage, outcomeMessage(result));
+      dom.scanButton.disabled = true;
+      return;
+    }
+    run = result.data.run;
+    inPeriod = result.data.inPeriod === true;
+    if (!run) {
+      setText(dom.runMessage, "実施中の棚卸しはありません。");
+      dom.scanButton.disabled = true;
+      return;
+    }
+    dom.scanButton.disabled = !inPeriod;
+    setText(dom.runMessage, inPeriod
+      ? `${run.name}（${run.startDate} から ${run.endDate}）`
+      : `${run.name} は期間外です。確認は登録できません。`);
+  }
+
+  async function lookup(payload) {
+    if (!run || !inPeriod) {
+      setText(dom.scanMessage, "実施中の棚卸し期間だけ確認できます。");
+      return;
+    }
+    const result = await callApi("inventory.lookup", { runId: run.runId, ...payload });
+    if (result.outcome !== "success" || !result.data || !result.data.asset) {
+      setText(dom.scanMessage, outcomeMessage(result) || "資産を表示できません。");
+      return;
+    }
+    const found = result.data.asset;
+    if (found.purchaseUrl || found.source || found.photoAttachmentId) {
+      setText(dom.scanMessage, "不要な管理情報が含まれているため、表示しません。");
+      return;
+    }
+    asset = found;
+    condition = "";
+    photoBase64 = "";
+    pending = null;
+    dom.resendButton.hidden = true;
+    showAsset();
+  }
+
+  function showAsset() {
+    show("confirm");
+    setText(dom.assetNo, asset.assetNo);
+    setText(dom.assetName, asset.name);
+    setText(dom.assetCategory, asset.categoryName);
+    setText(dom.assetItemType, asset.itemTypeName);
+    setText(dom.assetLocation, asset.locationName);
+    setText(dom.assetCondition, asset.condition);
+    setText(dom.confirmMessage, asset.checked ? "確認済みです。別の状態を登録すると履歴が追加されます。" : "");
+    dom.note.value = "";
+    dom.choices.replaceChildren();
+    for (const [value, label] of CONDITIONS) {
+      const button = (options.createElement || document.createElement.bind(document))("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        condition = value;
+        setText(dom.confirmMessage, label);
+      });
+      dom.choices.appendChild(button);
+    }
+  }
+
+  async function save(forceSame) {
+    if (!asset || !run) {
+      return;
+    }
+    if (!condition) {
+      setText(dom.confirmMessage, "状態を選択してください。");
+      return;
+    }
+    const payload = {
+      runId: run.runId,
+      assetId: asset.assetId,
+      expectedVersion: asset.version,
+      condition,
+      note: dom.note.value,
+    };
+    if (photoBase64) {
+      payload.photoBase64 = photoBase64;
+    }
+    let requestId = nextRequestId();
+    if (forceSame && pending && JSON.stringify(pending.payload) === JSON.stringify(payload)) {
+      requestId = pending.requestId;
+    }
+    pending = { requestId, payload };
+    const result = await callApi("inventory.check", payload, requestId);
+    if (result.outcome === "unknown" || (result.error && result.error.code === "REPAIR_REQUIRED")) {
+      dom.resendButton.hidden = false;
+      setText(dom.confirmMessage, outcomeMessage(result));
+      return;
+    }
+    if (result.outcome !== "success") {
+      pending = null;
+      dom.resendButton.hidden = true;
+      setText(dom.confirmMessage, outcomeMessage(result));
+      return;
+    }
+    pending = null;
+    dom.resendButton.hidden = true;
+    asset = null;
+    condition = "";
+    show("scan");
+    setText(dom.scanMessage, "登録しました。次のQRを読み取れます。");
+  }
+
+  async function readPhoto(file) {
+    if (typeof createImageBitmap !== "function" || !dom.canvas || !dom.canvas.getContext) {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+      }
+      return btoa(binary);
+    }
+    const bitmap = await createImageBitmap(file);
+    const canvas = dom.canvas;
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.7);
+    return url.split(",").pop();
+  }
+
+  async function readFile(file) {
+    if (!file || !options.decodeFile) {
+      const bitmap = await createImageBitmap(file);
+      const canvas = dom.canvas;
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      return scanImageData(options.jsQR || globalThis.jsQR, context.getImageData(0, 0, bitmap.width, bitmap.height));
+    }
+    return options.decodeFile(file);
+  }
+
+  dom.loginButton.addEventListener("click", async () => {
+    if (!apiEndpoint) {
+      setText(dom.loginMessage, "APIの接続先が未設定です。環境設定へ登録してください。この画面からURLは入力できません。");
+      return;
+    }
+    const pin = dom.pin.value;
+    dom.pin.value = "";
+    const result = await client().loginWorker(pin);
+    if (result.outcome !== "success" || !result.data || result.data.role !== "WORKER") {
+      setText(dom.loginMessage, outcomeMessage(result) || "ログインできません。");
+      return;
+    }
+    await openHome();
+  });
+  dom.logoutButton.addEventListener("click", async () => {
+    stopCamera();
+    await client().logout();
+    show("login");
+  });
+  dom.scanButton.addEventListener("click", () => {
+    show("scan");
+    setText(dom.scanMessage, "");
+  });
+  dom.scanBackButton.addEventListener("click", () => openHome());
+  dom.cameraButton.addEventListener("click", async () => {
+    stopCamera();
+    camera = createCameraReader({
+      video: dom.video,
+      canvas: dom.canvas,
+      jsQR: options.jsQR || globalThis.jsQR,
+      mediaDevices: options.mediaDevices,
+      onPayload(value) {
+        stopCamera();
+        lookup({ qr: value });
+      },
+      onError(message) {
+        setText(dom.scanMessage, message);
+      },
+    });
+    await camera.start();
+  });
+  dom.imageInput.addEventListener("change", async () => {
+    const file = dom.imageInput.files && dom.imageInput.files[0];
+    dom.imageInput.value = "";
+    if (!file) {
+      return;
+    }
+    const found = await readFile(file);
+    if (!found.ok) {
+      setText(dom.scanMessage, found.code === "INVALID" ? "QRの形式が違います。" : "QRを読み取れません。");
+      return;
+    }
+    await lookup({ qr: found.value });
+  });
+  dom.assetNoButton.addEventListener("click", async () => {
+    const assetNo = dom.assetNoInput.value.trim();
+    if (!validateAssetNo(assetNo).ok) {
+      setText(dom.scanMessage, "資産番号の形式を確認してください。");
+      return;
+    }
+    await lookup({ assetNo });
+  });
+  if (dom.photoInput) {
+    dom.photoInput.addEventListener("change", async () => {
+      const file = dom.photoInput.files && dom.photoInput.files[0];
+      if (!file) {
+        return;
+      }
+      photoBase64 = await readPhoto(file);
+      if (dom.photoPreview) {
+        dom.photoPreview.src = `data:image/jpeg;base64,${photoBase64}`;
+      }
+    });
+  }
+  if (dom.photoClearButton) {
+    dom.photoClearButton.addEventListener("click", () => {
+      photoBase64 = "";
+      if (dom.photoPreview) {
+        dom.photoPreview.removeAttribute("src");
+      }
+    });
+  }
+  dom.saveButton.addEventListener("click", () => save(false));
+  dom.resendButton.addEventListener("click", () => save(true));
+  dom.confirmBackButton.addEventListener("click", () => {
+    show("scan");
+  });
+  if (options.documentTarget) {
+    options.documentTarget.addEventListener("visibilitychange", () => {
+      if (options.documentTarget.visibilityState === "hidden") {
+        stopCamera();
+      }
+    });
+  }
+
+  async function boot() {
+    const locationLike = options.location || { hostname: "127.0.0.1", search: "", hash: "" };
+    let resolved = { ok: false, code: "UNSET" };
+    if (options.endpoint || options.loadConfig) {
+      const config = options.loadConfig
+        ? await options.loadConfig()
+        : { development: { apiUrl: options.endpoint }, production: { apiUrl: options.endpoint } };
+      resolved = resolveConfiguredEndpoint(config, locationLike);
+    } else {
+      try {
+        const response = await fetch("config/endpoints.json", { cache: "no-store" });
+        resolved = response.ok ? resolveConfiguredEndpoint(await response.json(), locationLike) : resolved;
+      } catch {
+        resolved = { ok: false, code: "UNSET" };
+      }
+    }
+    apiEndpoint = resolved.ok ? resolved.value : "";
+    if (!apiEndpoint) {
+      show("login");
+      dom.loginButton.disabled = true;
+      setText(dom.loginMessage, resolved.code === "QUERY_OVERRIDE"
+        ? "URLの指定で接続先を変えることはできません。"
+        : "APIの接続先が未設定です。環境設定へ登録してください。この画面からURLは入力できません。");
+      return;
+    }
+    const session = client().currentSession();
+    if (!session || session.role !== "WORKER") {
+      if (session) {
+        options.storage.removeItem(SESSION_KEY);
+      }
+      show("login");
+      return;
+    }
+    await openHome();
+  }
+
+  const ready = boot();
+  return { ready, stopCamera };
+}
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+if (typeof document !== "undefined" && document.getElementById("worker-pin")) {
+  bindWorkerPage({
+    login: byId("login-view"),
+    home: byId("home-view"),
+    scan: byId("scan-view"),
+    confirm: byId("confirm-view"),
+    pin: byId("worker-pin"),
+    loginButton: byId("login-button"),
+    loginMessage: byId("login-message"),
+    setupMessage: byId("setup-message"),
+    runMessage: byId("run-message"),
+    scanButton: byId("scan-button"),
+    logoutButton: byId("logout-button"),
+    video: byId("camera-video"),
+    canvas: byId("camera-canvas"),
+    scanMessage: byId("scan-message"),
+    cameraButton: byId("camera-button"),
+    imageInput: byId("image-input"),
+    assetNoInput: byId("asset-no-input"),
+    assetNoButton: byId("asset-no-button"),
+    scanBackButton: byId("scan-back-button"),
+    assetNo: byId("asset-no"),
+    assetName: byId("asset-name"),
+    assetCategory: byId("asset-category"),
+    assetItemType: byId("asset-item-type"),
+    assetLocation: byId("asset-location"),
+    assetCondition: byId("asset-condition"),
+    choices: byId("condition-choices"),
+    note: byId("check-note"),
+    photoInput: byId("photo-input"),
+    photoPreview: byId("photo-preview"),
+    photoClearButton: byId("photo-clear-button"),
+    saveButton: byId("save-button"),
+    resendButton: byId("resend-button"),
+    confirmBackButton: byId("confirm-back-button"),
+    confirmMessage: byId("confirm-message"),
+  }, {
+    storage: sessionStorage,
+    fetchImpl: globalThis.fetch.bind(globalThis),
+    jsQR: globalThis.jsQR,
+    documentTarget: document,
+  });
+}
