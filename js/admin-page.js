@@ -29,6 +29,12 @@ import {
 } from "./admin-model.js";
 import { acceptQrPayload, drawQrCanvas, encodeQr, qrPayloads } from "./qr-code.js";
 
+const ATTACHMENT_MIME = {
+  PHOTO: "image/jpeg",
+  RECEIPT: "application/pdf",
+  DISPOSAL_PROOF: "application/pdf",
+};
+
 export function setText(node, value) {
   node.textContent = value == null ? "" : String(value);
 }
@@ -210,6 +216,7 @@ export function bindAdminPage(dom, options) {
   let apiEndpoint = "";
   let resetToken = "";
   let viewToken = 0;
+  let sessionTimer = null;
   const knownAssets = new Map();
   const screenCache = {
     dashboard: null,
@@ -239,6 +246,24 @@ export function bindAdminPage(dom, options) {
     knownAssets.clear();
   }
 
+  function clearSessionTimer() {
+    if (sessionTimer) {
+      (options.clearTimeout || clearTimeout)(sessionTimer);
+      sessionTimer = null;
+    }
+  }
+
+  function clearAuthenticatedState() {
+    viewToken += 1;
+    asset = null;
+    printAssetId = "";
+    selectedRunId = "";
+    disposalAsset = null;
+    mutation = null;
+    inventoryMutation = null;
+    clearFetched();
+  }
+
   function replace(node, ...children) {
     if (typeof node.replaceChildren === "function") {
       node.replaceChildren(...children);
@@ -263,6 +288,7 @@ export function bindAdminPage(dom, options) {
   }
 
   function showLogin(message) {
+    clearSessionTimer();
     dom.app.hidden = true;
     dom.login.hidden = false;
     if (dom.loginForm) {
@@ -275,6 +301,35 @@ export function bindAdminPage(dom, options) {
     setText(dom.loginMessage, message);
   }
 
+  function expireSession(message) {
+    options.storage.removeItem(SESSION_KEY);
+    clearAuthenticatedState();
+    showLogin(message || "認証期限が切れています。再度ログインしてください。");
+  }
+
+  function scheduleSessionExpiry() {
+    clearSessionTimer();
+    const session = client().currentSession();
+    if (!session || session.role !== "ADMIN") {
+      return;
+    }
+    const expiresAt = Date.parse(session.expiresAt);
+    if (!Number.isFinite(expiresAt)) {
+      return;
+    }
+    const delay = expiresAt - clock();
+    if (delay <= 0) {
+      expireSession();
+      return;
+    }
+    sessionTimer = (options.setTimeout || setTimeout)(() => {
+      expireSession();
+    }, Math.min(delay, 2147483647));
+    if (sessionTimer && typeof sessionTimer.unref === "function") {
+      sessionTimer.unref();
+    }
+  }
+
   function showShell() {
     const session = client().currentSession();
     dom.login.hidden = true;
@@ -282,6 +337,7 @@ export function bindAdminPage(dom, options) {
     setText(dom.sessionLabel, session && session.role === "ADMIN"
       ? `ログイン中: 管理者（期限 ${formatTimestamp(session.expiresAt)}）`
       : "");
+    scheduleSessionExpiry();
   }
 
   function client() {
@@ -321,7 +377,7 @@ export function bindAdminPage(dom, options) {
   async function callApi(action, payload, requestId) {
     const session = client().currentSession();
     if (!session || session.role !== "ADMIN") {
-      showLogin("認証期限が切れています。再度ログインしてください。");
+      expireSession("認証期限が切れています。再度ログインしてください。");
       return { outcome: "business_error", error: { code: "UNAUTHENTICATED", retryable: false } };
     }
     const request = createApiRequest({ action, payload, token: session.token, requestId });
@@ -332,7 +388,7 @@ export function bindAdminPage(dom, options) {
       timeoutMs: 30000,
     });
     if (result.outcome === "business_error" && result.error && (result.error.code === "UNAUTHENTICATED" || result.error.code === "FORBIDDEN")) {
-      showLogin(outcomeMessage(result));
+      expireSession(outcomeMessage(result));
     }
     return result;
   }
@@ -809,6 +865,7 @@ export function bindAdminPage(dom, options) {
 
   function clearLocalSession() {
     options.storage.removeItem(SESSION_KEY);
+    clearAuthenticatedState();
     showLogin("");
   }
 
@@ -1003,8 +1060,13 @@ export function bindAdminPage(dom, options) {
           setText(dom.formResult, outcomeMessage(result));
           return;
         }
+        const safeMime = ATTACHMENT_MIME[item.kind];
+        if (!safeMime || result.data.mimeType !== safeMime) {
+          setText(dom.formResult, "添付ファイルの形式が想定と違うため開けません。");
+          return;
+        }
         if (item.kind === "PHOTO" && dom.photoPreview) {
-          dom.photoPreview.src = `data:${result.data.mimeType};base64,${result.data.contentBase64}`;
+          dom.photoPreview.src = `data:${safeMime};base64,${result.data.contentBase64}`;
           return;
         }
         const binary = atob(result.data.contentBase64);
@@ -1012,7 +1074,7 @@ export function bindAdminPage(dom, options) {
         for (let index = 0; index < binary.length; index += 1) {
           bytes[index] = binary.charCodeAt(index);
         }
-        const url = URL.createObjectURL(new Blob([bytes], { type: result.data.mimeType }));
+        const url = URL.createObjectURL(new Blob([bytes], { type: safeMime }));
         window.open(url, "_blank", "noopener");
       });
       return button;
@@ -1501,6 +1563,19 @@ export function bindAdminPage(dom, options) {
     window.print();
   });
   dom.backDetailButton.addEventListener("click", () => go(`/assets/${printAssetId}`));
+
+  if (options.documentTarget) {
+    options.documentTarget.addEventListener("visibilitychange", () => {
+      if (options.documentTarget.visibilityState === "visible" && !dom.app.hidden) {
+        const session = client().currentSession();
+        if (!session || session.role !== "ADMIN") {
+          expireSession("認証期限が切れています。再度ログインしてください。");
+          return;
+        }
+        scheduleSessionExpiry();
+      }
+    });
+  }
 
   showLogin("");
   const ready = boot();

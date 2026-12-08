@@ -26,6 +26,7 @@ export function bindWorkerPage(dom, options = {}) {
   let photoBase64 = "";
   let homeToken = 0;
   let homeCache = null;
+  let sessionTimer = null;
 
   function setText(node, value) {
     if (node) {
@@ -43,6 +44,60 @@ export function bindWorkerPage(dom, options = {}) {
     }
   }
 
+  function clearSessionTimer() {
+    if (sessionTimer) {
+      (options.clearTimeout || clearTimeout)(sessionTimer);
+      sessionTimer = null;
+    }
+  }
+
+  function clearAuthenticatedState() {
+    stopCamera();
+    homeToken += 1;
+    homeCache = null;
+    run = null;
+    inPeriod = false;
+    asset = null;
+    condition = "";
+    pending = null;
+    photoBase64 = "";
+  }
+
+  function showLogin(message) {
+    clearSessionTimer();
+    show("login");
+    setText(dom.loginMessage, message || "");
+  }
+
+  function expireSession(message) {
+    options.storage.removeItem(SESSION_KEY);
+    clearAuthenticatedState();
+    showLogin(message || "認証期限が切れています。再度ログインしてください。");
+  }
+
+  function scheduleSessionExpiry() {
+    clearSessionTimer();
+    const session = client().currentSession();
+    if (!session || session.role !== "WORKER") {
+      return;
+    }
+    const expiresAt = Date.parse(session.expiresAt);
+    if (!Number.isFinite(expiresAt)) {
+      return;
+    }
+    const delay = expiresAt - clock();
+    if (delay <= 0) {
+      expireSession();
+      return;
+    }
+    sessionTimer = (options.setTimeout || setTimeout)(() => {
+      expireSession();
+    }, Math.min(delay, 2147483647));
+    if (sessionTimer && typeof sessionTimer.unref === "function") {
+      sessionTimer.unref();
+    }
+  }
+
   function client() {
     return createAuthClient({
       endpoint: apiEndpoint,
@@ -56,17 +111,20 @@ export function bindWorkerPage(dom, options = {}) {
   async function callApi(action, payload, requestId) {
     const session = client().currentSession();
     if (!session || session.role !== "WORKER") {
-      show("login");
-      setText(dom.loginMessage, "作業者としてログインしてください。");
+      expireSession("認証期限が切れています。再度ログインしてください。");
       return { outcome: "business_error", error: { code: "UNAUTHENTICATED" } };
     }
     const request = createApiRequest({ action, payload, token: session.token, requestId });
-    return postApiRequest({
+    const result = await postApiRequest({
       endpoint: apiEndpoint,
       request,
       fetchImpl: options.fetchImpl,
       timeoutMs: 30000,
     });
+    if (result.outcome === "business_error" && result.error && result.error.code === "UNAUTHENTICATED") {
+      expireSession(outcomeMessage(result));
+    }
+    return result;
   }
 
   function stopCamera() {
@@ -111,6 +169,7 @@ export function bindWorkerPage(dom, options = {}) {
     }
     homeCache = result.data;
     paintHome(result.data);
+    scheduleSessionExpiry();
   }
 
   async function lookup(payload) {
@@ -248,14 +307,13 @@ export function bindWorkerPage(dom, options = {}) {
       setText(dom.loginMessage, outcomeMessage(result) || "ログインできません。");
       return;
     }
+    scheduleSessionExpiry();
     await openHome();
   });
   dom.logoutButton.addEventListener("click", async () => {
-    stopCamera();
-    homeCache = null;
-    homeToken += 1;
+    clearAuthenticatedState();
     await client().logout();
-    show("login");
+    showLogin("ログアウトしました。");
   });
   dom.scanButton.addEventListener("click", () => {
     show("scan");
@@ -329,6 +387,15 @@ export function bindWorkerPage(dom, options = {}) {
     options.documentTarget.addEventListener("visibilitychange", () => {
       if (options.documentTarget.visibilityState === "hidden") {
         stopCamera();
+        return;
+      }
+      if (options.documentTarget.visibilityState === "visible" && dom.login.hidden) {
+        const session = client().currentSession();
+        if (!session || session.role !== "WORKER") {
+          expireSession("認証期限が切れています。再度ログインしてください。");
+          return;
+        }
+        scheduleSessionExpiry();
       }
     });
   }
@@ -363,7 +430,7 @@ export function bindWorkerPage(dom, options = {}) {
       if (session) {
         options.storage.removeItem(SESSION_KEY);
       }
-      show("login");
+      showLogin(session ? "作業者としてログインしてください。" : "");
       return;
     }
     await openHome();
