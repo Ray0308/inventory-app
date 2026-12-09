@@ -150,6 +150,7 @@
           <label id="field-quantity-wrap">数量
             <input id="field-quantity" type="number" min="1" max="30" value="1">
           </label>
+          <p>2以上にすると、同じ内容の備品をその数だけ登録します。番号とQRは1台ずつ付きます。</p>
           <label class="required">保管場所
             <select id="field-location" required></select>
           </label>
@@ -217,14 +218,19 @@
           <label>終了日
             <input id="inventory-end" type="date">
           </label>
-          <button id="inventory-create" type="button">期間を作成</button>
+          <button id="inventory-create" type="button">開始前の期間を作成</button>
+          <p>作成しただけでは棚卸しは始まりません。一覧の「開始」を押すと、作業者が確認できるようになります。</p>
         </form>
-        <div id="inventory-runs"></div>
+        <h2>期間一覧</h2>
+        <div id="inventory-runs" class="table-wrap"></div>
         <section id="inventory-detail" class="panel" hidden>
           <p id="inventory-summary"></p>
-          <button id="inventory-start-button" type="button">棚卸しを開始</button>
+          <div class="actions">
+            <button id="inventory-start-button" type="button">棚卸しを開始</button>
+            <button id="inventory-delete-button" type="button" class="danger" hidden>この開始前の期間を削除</button>
+            <button id="inventory-close-button" type="button" class="danger">棚卸しを終了</button>
+          </div>
           <label><input id="inventory-acknowledge" type="checkbox">未確認が残っていても終了する</label>
-          <button id="inventory-close-button" type="button">棚卸しを終了</button>
           <h2>未確認</h2>
           <div id="inventory-unchecked"></div>
           <h2>確認済み</h2>

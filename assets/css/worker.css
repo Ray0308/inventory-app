@@ -22,7 +22,25 @@ button, input {
   width: 100%;
   box-sizing: border-box;
   margin: 8px 0;
-  padding: 12px;
+  padding: 14px;
+  min-height: 48px;
+  border-radius: 8px;
+  border: 1px solid #c8bfb2;
+}
+
+button {
+  background: #1f4e79;
+  color: #fff;
+  border-color: #1f4e79;
+}
+
+button[aria-pressed="true"] {
+  background: #1e6b45;
+  border-color: #1e6b45;
+}
+
+button:disabled {
+  opacity: 0.6;
 }
 
 .conditions {

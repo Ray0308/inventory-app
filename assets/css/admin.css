@@ -216,6 +216,34 @@ td {
   vertical-align: top;
 }
 
+button.secondary {
+  background: var(--paper);
+  color: var(--primary);
+}
+
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.master-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1.4fr) minmax(8rem, 1fr) auto auto auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+#loading {
+  margin: 0;
+  padding: 0.35rem 0.7rem;
+  background: #fff8e8;
+  border: 1px solid #e6d7a2;
+  border-radius: 0.4rem;
+}
+
 #notice { color: var(--ok); }
 #alert,
 #login-message,
@@ -252,6 +280,28 @@ td {
   #app-view { grid-template-columns: 1fr; }
   .sidebar nav { display: flex; gap: 0.4rem; }
   .sidebar button { width: auto; }
+}
+
+@media (max-width: 800px) {
+  #app-view {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .sidebar button {
+    width: auto;
+    flex: 1 1 8rem;
+    margin: 0;
+  }
+
+  .master-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media print {

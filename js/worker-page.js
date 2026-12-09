@@ -155,7 +155,7 @@ export function bindWorkerPage(dom, options = {}) {
     if (homeCache) {
       paintHome(homeCache);
     } else {
-      setText(dom.runMessage, "読み込んでいます。");
+      setText(dom.runMessage, "棚卸し期間を確認しています。");
       dom.scanButton.disabled = true;
     }
     const result = await callApi("inventory.activeRun", {});
@@ -177,9 +177,20 @@ export function bindWorkerPage(dom, options = {}) {
       setText(dom.scanMessage, "実施中の棚卸し期間だけ確認できます。");
       return;
     }
-    const result = await callApi("inventory.lookup", { runId: run.runId, ...payload });
+    setText(dom.scanMessage, "備品を確認しています。");
+    if (dom.cameraButton) {
+      dom.cameraButton.disabled = true;
+    }
+    let result;
+    try {
+      result = await callApi("inventory.lookup", { runId: run.runId, ...payload });
+    } finally {
+      if (dom.cameraButton) {
+        dom.cameraButton.disabled = false;
+      }
+    }
     if (result.outcome !== "success" || !result.data || !result.data.asset) {
-      setText(dom.scanMessage, outcomeMessage(result) || "資産を表示できません。");
+      setText(dom.scanMessage, `${outcomeMessage(result) || "資産を表示できません。"} QRか資産番号を確認して、もう一度読み取ってください。`);
       return;
     }
     const found = result.data.asset;
@@ -218,6 +229,13 @@ export function bindWorkerPage(dom, options = {}) {
       }
       button.addEventListener("click", () => {
         condition = value;
+        for (const child of dom.choices.children) {
+          if (child === button) {
+            child.setAttribute("aria-pressed", "true");
+          } else {
+            child.removeAttribute("aria-pressed");
+          }
+        }
         setText(dom.confirmMessage, warning ? `${warning} 選択中 ${label}` : label);
       });
       dom.choices.appendChild(button);
@@ -260,42 +278,58 @@ export function bindWorkerPage(dom, options = {}) {
       setText(dom.confirmMessage, "状態を選択してください。");
       return;
     }
-    const payload = {
-      runId: run.runId,
-      assetId: asset.assetId,
-      expectedVersion: asset.version,
-      condition,
-      note: dom.note.value,
-      workerName: dom.workerName ? dom.workerName.value : "",
-    };
-    if (photoBase64) {
-      payload.photoBase64 = photoBase64;
-    }
-    let requestId = nextRequestId();
-    if (forceSame && pending && JSON.stringify(pending.payload) === JSON.stringify(payload)) {
-      requestId = pending.requestId;
-    }
-    pending = { requestId, payload };
-    const result = await callApi("inventory.check", payload, requestId);
-    if (result.outcome === "unknown" || (result.error && result.error.code === "REPAIR_REQUIRED")) {
-      dom.resendButton.hidden = false;
-      setText(dom.confirmMessage, outcomeMessage(result));
+    if (dom.saveButton && dom.saveButton.disabled) {
       return;
     }
-    if (result.outcome !== "success") {
+    if (dom.saveButton) {
+      dom.saveButton.disabled = true;
+    }
+    const keptMessage = dom.confirmMessage ? dom.confirmMessage.textContent : "";
+    setText(dom.confirmMessage, "登録しています。");
+    try {
+      const payload = {
+        runId: run.runId,
+        assetId: asset.assetId,
+        expectedVersion: asset.version,
+        condition,
+        note: dom.note.value,
+        workerName: dom.workerName ? dom.workerName.value : "",
+      };
+      if (photoBase64) {
+        payload.photoBase64 = photoBase64;
+      }
+      let requestId = nextRequestId();
+      if (forceSame && pending && JSON.stringify(pending.payload) === JSON.stringify(payload)) {
+        requestId = pending.requestId;
+      }
+      pending = { requestId, payload };
+      const result = await callApi("inventory.check", payload, requestId);
+      if (result.outcome === "unknown" || (result.error && result.error.code === "REPAIR_REQUIRED")) {
+        dom.resendButton.hidden = false;
+        setText(dom.confirmMessage, `${outcomeMessage(result)} 入力は残っています。同じ内容のまま再送を押してください。`);
+        return;
+      }
+      if (result.outcome !== "success") {
+        pending = null;
+        dom.resendButton.hidden = true;
+        setText(dom.confirmMessage, `${outcomeMessage(result)} 入力は残っています。もう一度登録を押してください。`);
+        return;
+      }
       pending = null;
       dom.resendButton.hidden = true;
-      setText(dom.confirmMessage, outcomeMessage(result));
-      return;
+      const savedName = asset.name;
+      const savedCondition = condition;
+      asset = null;
+      condition = "A";
+      show("scan");
+      notifySaved(savedName, savedCondition);
+    } catch {
+      setText(dom.confirmMessage, keptMessage || "処理を完了できませんでした。通信を確認して、もう一度登録を押してください。");
+    } finally {
+      if (dom.saveButton) {
+        dom.saveButton.disabled = false;
+      }
     }
-    pending = null;
-    dom.resendButton.hidden = true;
-    const savedName = asset.name;
-    const savedCondition = condition;
-    asset = null;
-    condition = "A";
-    show("scan");
-    notifySaved(savedName, savedCondition);
   }
 
   async function readPhoto(file) {
@@ -343,14 +377,25 @@ export function bindWorkerPage(dom, options = {}) {
       setText(dom.loginMessage, "作業者名を入力してください。");
       return;
     }
-    dom.pin.value = "";
-    const result = await client().loginWorker(pin, workerName);
-    if (result.outcome !== "success" || !result.data || result.data.role !== "WORKER") {
-      setText(dom.loginMessage, outcomeMessage(result) || "ログインできません。");
+    if (dom.loginButton.disabled) {
       return;
     }
-    scheduleSessionExpiry();
-    await openHome();
+    dom.pin.value = "";
+    dom.loginButton.disabled = true;
+    setText(dom.loginMessage, "ログインしています。");
+    try {
+      const result = await client().loginWorker(pin, workerName);
+      if (result.outcome !== "success" || !result.data || result.data.role !== "WORKER") {
+        setText(dom.loginMessage, `${outcomeMessage(result) || "ログインできません。"} 名前と4桁の数字を確認して、もう一度ログインを押してください。`);
+        return;
+      }
+      scheduleSessionExpiry();
+      await openHome();
+    } catch {
+      setText(dom.loginMessage, "処理を完了できませんでした。通信を確認して、もう一度ログインを押してください。");
+    } finally {
+      dom.loginButton.disabled = false;
+    }
   });
   dom.logoutButton.addEventListener("click", async () => {
     clearAuthenticatedState();

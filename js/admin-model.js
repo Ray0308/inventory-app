@@ -395,7 +395,10 @@ export function outcomeMessage(result) {
     OUTSIDE_PERIOD: "棚卸し期間の外です。",
     NOT_TARGET: "この棚卸しの対象ではありません。",
     DISPOSED: "廃棄済みの資産です。",
-    INTERNAL_ERROR: "処理を完了できませんでした。",
+    MASTER_HAS_ITEMS: "このカテゴリには品目があるため削除できません。先に品目を削除するか、無効化してください。",
+    MASTER_IN_USE: "資産または過去の棚卸し履歴で使われているため削除できません。無効化はできます。",
+    RUN_PROTECTED: "開始済みまたは終了済みの棚卸しは削除できません。履歴は残します。",
+    INTERNAL_ERROR: "処理を完了できませんでした。通信を確認して、もう一度操作してください。",
   };
   return messages[code] || "処理できませんでした。";
 }

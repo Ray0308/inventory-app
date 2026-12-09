@@ -124,6 +124,7 @@ export function collectAdminDom(document) {
     inventoryStartButton: byId("inventory-start-button"),
     inventoryAcknowledge: byId("inventory-acknowledge"),
     inventoryCloseButton: byId("inventory-close-button"),
+    inventoryDeleteButton: byId("inventory-delete-button"),
     inventoryUnchecked: byId("inventory-unchecked"),
     inventoryChecked: byId("inventory-checked"),
     inventoryHistory: byId("inventory-history"),
@@ -215,7 +216,7 @@ export function bindAdminPage(dom, options) {
   const createElement = options.createElement || ((tag) => document.createElement(tag));
   const clock = options.clock || (() => Date.now());
   const nextRequestId = options.createRequestId || createRequestId;
-  let busy = false;
+  let inventoryRunRows = [];
   let masters = null;
   let asset = null;
   let mode = "create";
@@ -365,27 +366,44 @@ export function bindAdminPage(dom, options) {
     });
   }
 
-  function setBusy(value) {
-    busy = value;
-    dom.loading.hidden = !value;
-    setText(dom.loading, value ? "処理中です。" : "");
-    for (const button of [dom.loginButton, dom.saveButton, dom.searchButton, dom.logoutButton, dom.printButton, dom.forgotButton, dom.resetButton, dom.changePasswordButton, dom.changePinButton, dom.revokeButton, dom.inventoryCreate, dom.inventoryStartButton, dom.inventoryCloseButton]) {
-      if (button) {
-        button.disabled = value;
-      }
+  function showStatus(label) {
+    if (!dom.loading) {
+      return;
     }
+    dom.loading.hidden = !label;
+    setText(dom.loading, label || "");
   }
 
-  async function guard(work) {
-    if (busy) {
+  async function guard(work, button, label, messageNode) {
+    if (button && button.disabled) {
       return false;
     }
-    setBusy(true);
+    const statusText = label || "処理しています。";
+    if (button) {
+      button.disabled = true;
+    }
+    showStatus(statusText);
+    if (messageNode) {
+      setText(messageNode, statusText);
+    }
     try {
       await work();
       return true;
+    } catch {
+      const failure = "処理を完了できませんでした。通信を確認して、同じボタンをもう一度押してください。";
+      if (messageNode) {
+        setText(messageNode, failure);
+      } else if (dom.alert) {
+        setText(dom.alert, failure);
+      }
+      return false;
     } finally {
-      setBusy(false);
+      if (button) {
+        button.disabled = false;
+      }
+      if (dom.loading && dom.loading.textContent === statusText) {
+        showStatus("");
+      }
     }
   }
 
@@ -906,6 +924,28 @@ export function bindAdminPage(dom, options) {
     return node;
   }
 
+  function runStatusLabel(status) {
+    if (status === "DRAFT") {
+      return "開始前";
+    }
+    if (status === "OPEN") {
+      return "実施中";
+    }
+    if (status === "CLOSED") {
+      return "終了";
+    }
+    return status || "";
+  }
+
+  function emptyTargetResult() {
+    return { outcome: "success", data: { items: [] } };
+  }
+
+  function upsertInventoryRun(run) {
+    inventoryRunRows = [run, ...inventoryRunRows.filter((item) => item.runId !== run.runId)];
+    inventoryRunRows.sort((left, right) => String(right.createdAt || "").localeCompare(String(left.createdAt || "")));
+  }
+
   async function sendInventory(action, payload) {
     const decision = resendDecision(inventoryMutation, payload);
     if (decision.code === "PAYLOAD_CHANGED") {
@@ -917,10 +957,44 @@ export function bindAdminPage(dom, options) {
     const result = await callApi(action, payload, requestId);
     if (result.outcome === "success") {
       inventoryMutation = { status: "success", requestId, payload };
-      clearFetched();
-      const runId = result.data && result.data.run ? result.data.run.runId : selectedRunId;
-      await openInventory(runId);
-      setText(dom.inventoryMessage, "反映しました。");
+      screenCache.inventory.clear();
+      const done = {
+        "inventory.create": "期間を作成しました。状態は開始前です。開始するまで作業者は確認できません。",
+        "inventory.start": "棚卸しを開始しました。作業者が確認できます。",
+        "inventory.close": "棚卸しを終了しました。履歴は残しています。",
+        "inventory.delete": "開始前の期間を削除しました。",
+      };
+      if (action === "inventory.delete") {
+        inventoryRunRows = inventoryRunRows.filter((item) => item.runId !== payload.runId);
+        if (selectedRunId === payload.runId && dom.inventoryDetail) {
+          selectedRunId = "";
+          dom.inventoryDetail.hidden = true;
+        }
+        paintInventoryRuns();
+        setText(dom.inventoryMessage, done[action]);
+        return;
+      }
+      const run = result.data && result.data.run;
+      if (run) {
+        upsertInventoryRun(run);
+        paintInventoryRuns();
+        selectedRunId = run.runId;
+        const progress = result.data.progress || {
+          run,
+          targetCount: 0,
+          checkedCount: 0,
+          uncheckedCount: 0,
+          progressRate: null,
+        };
+        const empty = emptyTargetResult();
+        paintInventoryDetail(progress, empty, empty, empty);
+        setText(dom.inventoryMessage, done[action] || "反映しました。");
+        if (run.status !== "DRAFT") {
+          loadInventoryLists(run.runId);
+        }
+        return;
+      }
+      setText(dom.inventoryMessage, done[action] || "反映しました。");
       return;
     }
     inventoryMutation = {
@@ -932,30 +1006,106 @@ export function bindAdminPage(dom, options) {
     if (result.outcome !== "unknown" && !(result.error && result.error.code === "REPAIR_REQUIRED")) {
       inventoryMutation = null;
     }
-    setText(dom.inventoryMessage, outcomeMessage(result));
+    const retry = result.error && result.error.retryable ? "入力を変えずに、同じボタンをもう一度押してください。" : "";
+    setText(dom.inventoryMessage, `${outcomeMessage(result)}${retry ? ` ${retry}` : ""}`);
   }
 
-  function paintInventoryRuns(listed) {
+  function inventoryAction(label, className, work, statusLabel) {
+    const button = createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      if (!statusLabel) {
+        return work();
+      }
+      return guard(work, button, statusLabel, dom.inventoryMessage);
+    });
+    return button;
+  }
+
+  function paintInventoryRuns() {
     replace(dom.inventoryRuns);
-    for (const run of listed.data.runs || []) {
-      const button = (options.createElement || document.createElement).call(document, "button");
-      button.type = "button";
-      button.textContent = `${run.name} ${run.startDate} ${run.endDate} ${run.status}`;
-      button.addEventListener("click", () => go(`/inventory/${run.runId}`));
-      dom.inventoryRuns.appendChild(button);
+    const table = createElement("table");
+    const headRow = createElement("tr");
+    for (const label of ["名称", "開始日", "終了日", "状態", "操作"]) {
+      const cell = createElement("th");
+      cell.textContent = label;
+      headRow.appendChild(cell);
     }
+    const head = createElement("thead");
+    head.appendChild(headRow);
+    const body = createElement("tbody");
+    if (inventoryRunRows.length === 0) {
+      const row = createElement("tr");
+      const cell = createElement("td");
+      cell.colSpan = 5;
+      cell.textContent = "期間はまだありません。上の入力から作成できます。";
+      row.appendChild(cell);
+      body.appendChild(row);
+    }
+    for (const run of inventoryRunRows) {
+      const row = createElement("tr");
+      for (const value of [run.name, run.startDate, run.endDate, runStatusLabel(run.status)]) {
+        const cell = createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      }
+      const ops = createElement("td");
+      ops.appendChild(inventoryAction("内容を見る", "secondary", () => go(`/inventory/${run.runId}`)));
+      if (run.status === "DRAFT") {
+        ops.appendChild(inventoryAction("開始", "", () => sendInventory("inventory.start", { runId: run.runId }), "棚卸しを開始しています。"));
+        ops.appendChild(inventoryAction("削除", "danger", () => sendInventory("inventory.delete", { runId: run.runId }), "開始前の期間を削除しています。"));
+      }
+      if (run.status === "OPEN") {
+        ops.appendChild(inventoryAction("終了へ", "secondary", () => go(`/inventory/${run.runId}`)));
+      }
+      row.appendChild(ops);
+      body.appendChild(row);
+    }
+    table.appendChild(head);
+    table.appendChild(body);
+    dom.inventoryRuns.appendChild(table);
   }
 
   function paintInventoryDetail(current, unchecked, checked, history) {
     dom.inventoryDetail.hidden = false;
     const rate = current.progressRate == null ? "対象なし" : `${current.progressRate}%`;
-    setText(dom.inventorySummary, `${current.run.name} ${current.run.status} 対象${current.targetCount} 確認済み${current.checkedCount} 未確認${current.uncheckedCount} 進捗${rate}`);
-    dom.inventoryStartButton.hidden = current.run.status !== "DRAFT";
-    dom.inventoryCloseButton.hidden = current.run.status !== "OPEN";
-    dom.inventoryAcknowledge.parentElement.hidden = current.run.status !== "OPEN";
+    setText(dom.inventorySummary, `${current.run.name}　状態 ${runStatusLabel(current.run.status)}　対象 ${current.targetCount}　確認済み ${current.checkedCount}　未確認 ${current.uncheckedCount}　進捗 ${rate}`);
+    if (dom.inventoryStartButton) {
+      dom.inventoryStartButton.hidden = current.run.status !== "DRAFT";
+    }
+    if (dom.inventoryCloseButton) {
+      dom.inventoryCloseButton.hidden = current.run.status !== "OPEN";
+    }
+    if (dom.inventoryDeleteButton) {
+      dom.inventoryDeleteButton.hidden = current.run.status !== "DRAFT";
+    }
+    if (dom.inventoryAcknowledge && dom.inventoryAcknowledge.parentElement) {
+      dom.inventoryAcknowledge.parentElement.hidden = current.run.status !== "OPEN";
+    }
     replace(dom.inventoryUnchecked, ...linesFor(unchecked));
     replace(dom.inventoryChecked, ...linesFor(checked));
     replace(dom.inventoryHistory, ...(history.outcome === "success" && history.data ? history.data.items : []).map((item) => textLine(`${item.createdAt} ${item.assetNo} ${item.condition} ${item.note || ""}`)));
+  }
+
+  async function loadInventoryLists(runId) {
+    const token = viewToken;
+    const [unchecked, checked, history] = await Promise.all([
+      callApi("inventory.targets", { runId, view: "unchecked" }),
+      callApi("inventory.targets", { runId, view: "checked" }),
+      callApi("inventory.history", { runId }),
+    ]);
+    if (token !== viewToken || selectedRunId !== runId) {
+      return;
+    }
+    if (unchecked.outcome !== "success" || checked.outcome !== "success" || history.outcome !== "success") {
+      setText(dom.inventoryMessage, "期間は更新できましたが、一覧の取得に失敗しました。内容を見る、をもう一度押してください。");
+      return;
+    }
+    replace(dom.inventoryUnchecked, ...linesFor(unchecked));
+    replace(dom.inventoryChecked, ...linesFor(checked));
+    replace(dom.inventoryHistory, ...(history.data && history.data.items ? history.data.items : []).map((item) => textLine(`${item.createdAt} ${item.assetNo} ${item.condition} ${item.note || ""}`)));
   }
 
   async function openInventory(runId) {
@@ -967,9 +1117,11 @@ export function bindAdminPage(dom, options) {
     setText(dom.pageTitle, "棚卸し管理");
     selectedRunId = runId || "";
     const key = selectedRunId;
+    const loadingLabel = "期間を読み込んでいます。";
     const cached = screenCache.inventory.get(key);
     if (cached) {
-      paintInventoryRuns(cached.listed);
+      inventoryRunRows = (cached.listed.data && cached.listed.data.runs) || [];
+      paintInventoryRuns();
       if (!selectedRunId) {
         dom.inventoryDetail.hidden = true;
         return;
@@ -977,43 +1129,73 @@ export function bindAdminPage(dom, options) {
       paintInventoryDetail(cached.progress.data, cached.unchecked, cached.checked, cached.history);
       return;
     }
-    setText(dom.inventoryMessage, "読み込んでいます。");
-    const listed = await callApi("inventory.progress", {});
-    if (!viewCurrent(token)) {
-      return;
-    }
-    if (listed.outcome !== "success" || !listed.data) {
-      setText(dom.inventoryMessage, outcomeMessage(listed));
-      return;
-    }
-    paintInventoryRuns(listed);
-    if (!selectedRunId) {
-      dom.inventoryDetail.hidden = true;
-      screenCache.inventory.set(key, { listed });
+    setText(dom.inventoryMessage, loadingLabel);
+    try {
+      const listed = await callApi("inventory.progress", {});
+      if (!viewCurrent(token)) {
+        return;
+      }
+      if (listed.outcome !== "success" || !listed.data) {
+        setText(dom.inventoryMessage, `${outcomeMessage(listed)} 期間一覧を、もう一度開き直してください。`);
+        return;
+      }
+      inventoryRunRows = listed.data.runs || [];
+      paintInventoryRuns();
+      if (!selectedRunId) {
+        dom.inventoryDetail.hidden = true;
+        screenCache.inventory.set(key, { listed });
+        setText(dom.inventoryMessage, "");
+        return;
+      }
+      const selected = inventoryRunRows.find((item) => item.runId === selectedRunId);
+      if (selected && selected.status === "DRAFT") {
+        const progress = {
+          run: selected,
+          targetCount: 0,
+          checkedCount: 0,
+          uncheckedCount: 0,
+          progressRate: null,
+        };
+        const empty = emptyTargetResult();
+        screenCache.inventory.set(key, {
+          listed,
+          progress: { outcome: "success", data: progress },
+          unchecked: empty,
+          checked: empty,
+          history: empty,
+        });
+        paintInventoryDetail(progress, empty, empty, empty);
+        setText(dom.inventoryMessage, "");
+        return;
+      }
+      const progress = listed.data.active && listed.data.active.run && listed.data.active.run.runId === selectedRunId
+        ? { outcome: "success", data: listed.data.active }
+        : await callApi("inventory.progress", { runId: selectedRunId });
+      if (!viewCurrent(token)) {
+        return;
+      }
+      if (progress.outcome !== "success" || !progress.data) {
+        setText(dom.inventoryMessage, `${outcomeMessage(progress)} 内容を見る、をもう一度押してください。`);
+        return;
+      }
+      const [unchecked, checked, history] = await Promise.all([
+        callApi("inventory.targets", { runId: selectedRunId, view: "unchecked" }),
+        callApi("inventory.targets", { runId: selectedRunId, view: "checked" }),
+        callApi("inventory.history", { runId: selectedRunId }),
+      ]);
+      if (!viewCurrent(token)) {
+        return;
+      }
+      if (unchecked.outcome === "success" && checked.outcome === "success" && history.outcome === "success") {
+        screenCache.inventory.set(key, { listed, progress, unchecked, checked, history });
+      }
+      paintInventoryDetail(progress.data, unchecked, checked, history);
       setText(dom.inventoryMessage, "");
-      return;
+    } finally {
+      if (dom.inventoryMessage && dom.inventoryMessage.textContent === loadingLabel) {
+        setText(dom.inventoryMessage, "");
+      }
     }
-    const progress = await callApi("inventory.progress", { runId: selectedRunId });
-    if (!viewCurrent(token)) {
-      return;
-    }
-    if (progress.outcome !== "success" || !progress.data) {
-      setText(dom.inventoryMessage, outcomeMessage(progress));
-      return;
-    }
-    const [unchecked, checked, history] = await Promise.all([
-      callApi("inventory.targets", { runId: selectedRunId, view: "unchecked" }),
-      callApi("inventory.targets", { runId: selectedRunId, view: "checked" }),
-      callApi("inventory.history", { runId: selectedRunId }),
-    ]);
-    if (!viewCurrent(token)) {
-      return;
-    }
-    if (unchecked.outcome === "success" && checked.outcome === "success" && history.outcome === "success") {
-      screenCache.inventory.set(key, { listed, progress, unchecked, checked, history });
-    }
-    paintInventoryDetail(progress.data, unchecked, checked, history);
-    setText(dom.inventoryMessage, "");
   }
 
   function linesFor(result) {
@@ -1080,7 +1262,9 @@ export function bindAdminPage(dom, options) {
     const buttons = items.map((item) => {
       const button = createElement("button");
       button.type = "button";
-      button.textContent = `${item.kind} ${item.originalName || ""} ${item.lifecycle}`;
+      const kindLabel = { PHOTO: "写真", RECEIPT: "PDF", DISPOSAL_PROOF: "廃棄証明" };
+      const lifeLabel = { ACTIVE: "有効", DELETED: "削除済み" };
+      button.textContent = `${kindLabel[item.kind] || "添付"} ${item.originalName || ""} ${lifeLabel[item.lifecycle] || ""}`.trim();
       button.addEventListener("click", async () => {
         const token = viewToken;
         const result = await callApi("attachment.read", { attachmentId: item.attachmentId });
@@ -1367,7 +1551,7 @@ export function bindAdminPage(dom, options) {
   }
 
   dom.loginButton.addEventListener("click", async () => {
-    if (busy) {
+    if (dom.loginButton.disabled) {
       return;
     }
     if (!apiEndpoint) {
@@ -1376,7 +1560,9 @@ export function bindAdminPage(dom, options) {
     }
     const password = dom.adminPassword.value;
     dom.adminPassword.value = "";
-    setBusy(true);
+    dom.loginButton.disabled = true;
+    showStatus("ログインしています。");
+    setText(dom.loginMessage, "ログインしています。");
     let entered = false;
     try {
       const result = await client().loginAdmin(password);
@@ -1386,13 +1572,16 @@ export function bindAdminPage(dom, options) {
           showLogin("管理者の画面です。作業者のセッションでは開けません。");
           return;
         }
-        setText(dom.loginMessage, outcomeMessage(result) || "ログインできませんでした。");
+        setText(dom.loginMessage, outcomeMessage(result) || "ログインできませんでした。パスワードを確認して、もう一度ログインを押してください。");
         return;
       }
       showShell();
       entered = true;
+    } catch {
+      setText(dom.loginMessage, "処理を完了できませんでした。通信を確認して、もう一度ログインを押してください。");
     } finally {
-      setBusy(false);
+      dom.loginButton.disabled = false;
+      showStatus("");
     }
     if (entered) {
       await go("/dashboard");
@@ -1410,7 +1599,7 @@ export function bindAdminPage(dom, options) {
     mutation = null;
     clearFetched();
     showLogin("ログアウトしました。");
-  }));
+  }, dom.logoutButton, "ログアウトしています。", dom.alert));
 
   dom.navDashboard.addEventListener("click", () => go("/dashboard"));
   dom.navAssets.addEventListener("click", () => go("/assets"));
@@ -1422,10 +1611,10 @@ export function bindAdminPage(dom, options) {
       dom.navMasters.addEventListener("click", () => go("/masters"));
     }
     if (dom.bulkApplyButton) {
-      dom.bulkApplyButton.addEventListener("click", () => guard(() => applyBulkEdit()));
+      dom.bulkApplyButton.addEventListener("click", () => guard(() => applyBulkEdit(), dom.bulkApplyButton, "選択した資産を変更しています。", dom.listMessage));
     }
     if (dom.masterCreateButton) {
-      dom.masterCreateButton.addEventListener("click", () => guard(() => createMaster()));
+      dom.masterCreateButton.addEventListener("click", () => guard(() => createMaster(), dom.masterCreateButton, "追加しています。", dom.masterMessage));
     }
   if (dom.navInventory) {
     dom.navInventory.addEventListener("click", () => go("/inventory"));
@@ -1446,32 +1635,35 @@ export function bindAdminPage(dom, options) {
     dom.printSelectedButton.addEventListener("click", () => openBulkPrint());
   }
   if (dom.photoUpload) {
-    dom.photoUpload.addEventListener("click", () => guard(() => uploadCurrentFile(dom.photoFile, "PHOTO", "image/jpeg")));
+    dom.photoUpload.addEventListener("click", () => guard(() => uploadCurrentFile(dom.photoFile, "PHOTO", "image/jpeg"), dom.photoUpload, "写真を登録しています。", dom.formResult));
   }
   if (dom.pdfUpload) {
-    dom.pdfUpload.addEventListener("click", () => guard(() => uploadCurrentFile(dom.pdfFile, "RECEIPT", "application/pdf")));
+    dom.pdfUpload.addEventListener("click", () => guard(() => uploadCurrentFile(dom.pdfFile, "RECEIPT", "application/pdf"), dom.pdfUpload, "PDFを登録しています。", dom.formResult));
   }
   if (dom.disposalComplete) {
-    dom.disposalComplete.addEventListener("click", () => guard(() => completeDisposal()));
+    dom.disposalComplete.addEventListener("click", () => guard(() => completeDisposal(), dom.disposalComplete, "廃棄完了を記録しています。", dom.disposalMessage));
   }
   if (dom.inventoryCreate) {
     dom.inventoryCreate.addEventListener("click", () => guard(() => sendInventory("inventory.create", {
       name: dom.inventoryName.value,
       startDate: dom.inventoryStart.value,
       endDate: dom.inventoryEnd.value,
-    })));
+    }), dom.inventoryCreate, "期間を作成しています。", dom.inventoryMessage));
   }
   if (dom.inventoryStartButton) {
-    dom.inventoryStartButton.addEventListener("click", () => guard(() => sendInventory("inventory.start", { runId: selectedRunId })));
+    dom.inventoryStartButton.addEventListener("click", () => guard(() => sendInventory("inventory.start", { runId: selectedRunId }), dom.inventoryStartButton, "棚卸しを開始しています。", dom.inventoryMessage));
   }
   if (dom.inventoryCloseButton) {
     dom.inventoryCloseButton.addEventListener("click", () => guard(() => {
       if (!dom.inventoryAcknowledge.checked) {
-        setText(dom.inventoryMessage, "終了するには、未確認が残っていても終了する、にチェックしてください。");
+        setText(dom.inventoryMessage, "終了するには、「未確認が残っていても終了する」にチェックしてください。");
         return;
       }
       return sendInventory("inventory.close", { runId: selectedRunId, acknowledge: true });
-    }));
+    }, dom.inventoryCloseButton, "棚卸しを終了しています。", dom.inventoryMessage));
+  }
+  if (dom.inventoryDeleteButton) {
+    dom.inventoryDeleteButton.addEventListener("click", () => guard(() => sendInventory("inventory.delete", { runId: selectedRunId }), dom.inventoryDeleteButton, "開始前の期間を削除しています。", dom.inventoryMessage));
   }
   if (dom.forgotButton) {
     dom.forgotButton.addEventListener("click", () => guard(async () => {
@@ -1495,7 +1687,7 @@ export function bindAdminPage(dom, options) {
       } catch {
         setText(dom.loginMessage, outcomeMessage({ outcome: "unknown" }));
       }
-    }));
+    }, dom.forgotButton, "再設定の案内を送っています。", dom.loginMessage));
   }
   if (dom.resetButton) {
     dom.resetButton.addEventListener("click", () => guard(async () => {
@@ -1533,7 +1725,7 @@ export function bindAdminPage(dom, options) {
         resetToken = token;
         setText(dom.resetMessage, outcomeMessage({ outcome: "unknown" }));
       }
-    }));
+    }, dom.resetButton, "パスワードを設定しています。", dom.resetMessage));
   }
   if (dom.resetBackButton) {
     dom.resetBackButton.addEventListener("click", () => showLogin(""));
@@ -1559,7 +1751,7 @@ export function bindAdminPage(dom, options) {
         return;
       }
       setText(dom.settingsMessage, outcomeMessage(result));
-    }));
+    }, dom.changePasswordButton, "パスワードを変更しています。", dom.settingsMessage));
   }
   if (dom.changePinButton) {
     dom.changePinButton.addEventListener("click", () => guard(async () => {
@@ -1574,7 +1766,7 @@ export function bindAdminPage(dom, options) {
       setText(dom.settingsMessage, result.outcome === "success"
         ? "作業者PINを変更しました。作業者はログインし直してください。"
         : outcomeMessage(result));
-    }));
+    }, dom.changePinButton, "PINを変更しています。", dom.settingsMessage));
   }
   if (dom.revokeButton) {
     dom.revokeButton.addEventListener("click", () => guard(async () => {
@@ -1585,11 +1777,21 @@ export function bindAdminPage(dom, options) {
         return;
       }
       setText(dom.settingsMessage, outcomeMessage(result));
-    }));
+    }, dom.revokeButton, "セッションを失効しています。", dom.settingsMessage));
   }
   dom.searchButton.addEventListener("click", async () => {
-    listState = searchFilters(readFilters());
-    await openList();
+    if (dom.searchButton.disabled) {
+      return;
+    }
+    dom.searchButton.disabled = true;
+    showStatus("一覧を読み込んでいます。");
+    try {
+      listState = searchFilters(readFilters());
+      await openList();
+    } finally {
+      dom.searchButton.disabled = false;
+      showStatus("");
+    }
   });
   dom.pagePrev.addEventListener("click", async () => {
     if (listState.page <= 1) {
@@ -1619,7 +1821,7 @@ export function bindAdminPage(dom, options) {
       dom.month.value = "";
     }
   });
-  dom.saveButton.addEventListener("click", () => guard(save));
+  dom.saveButton.addEventListener("click", () => guard(save, dom.saveButton, "登録しています。", dom.formResult));
   dom.discardButton.addEventListener("click", () => {
     mutation = null;
     setText(dom.alert, "");
@@ -1633,7 +1835,7 @@ export function bindAdminPage(dom, options) {
     mutation = null;
     screenCache.details.delete(asset.assetId);
     await openEdit(asset.assetId);
-  }));
+  }, dom.reloadButton, "資産を読み込んでいます。", dom.formResult));
   dom.openQrButton.addEventListener("click", () => go(`/assets/${asset.assetId}/print`));
   dom.printButton.addEventListener("click", () => {
     if (options.print) {
@@ -1785,7 +1987,8 @@ export function bindAdminPage(dom, options) {
     const failed = result.data.failed || [];
     const failedText = failed.map((item) => {
       const known = lastListItems.find((row) => row.assetId === item.assetId);
-      return `${known ? known.assetNo : item.assetId} ${item.code}`;
+      const reason = outcomeMessage({ outcome: "business_error", error: { code: item.code } });
+      return `${known ? known.assetNo : "対象"} ${reason}`;
     }).join("、");
     setText(dom.listMessage, `変更できた資産 ${succeeded.length}件。失敗 ${failed.length}件。${failedText}`);
     clearFetched();
@@ -1829,18 +2032,35 @@ export function bindAdminPage(dom, options) {
     const button = createElement("button");
     button.type = "button";
     button.textContent = enabled ? "無効化" : "再有効化";
-    button.addEventListener("click", () => guard(() => updateMaster(entity, id, { enabled: !enabled })));
+    button.addEventListener("click", () => guard(() => updateMaster(entity, id, { enabled: !enabled }), button, enabled ? "無効化しています。" : "再有効化しています。", dom.masterMessage));
     const nameInput = createElement("input");
     nameInput.value = "";
     const rename = createElement("button");
     rename.type = "button";
     rename.textContent = "名前を変更";
-    rename.addEventListener("click", () => guard(() => updateMaster(entity, id, { name: nameInput.value })));
+    rename.addEventListener("click", () => guard(() => updateMaster(entity, id, { name: nameInput.value }), rename, "名前を変更しています。", dom.masterMessage));
+    const remove = createElement("button");
+    remove.type = "button";
+    remove.className = "danger";
+    remove.textContent = "削除";
+    remove.addEventListener("click", () => guard(() => deleteMaster(entity, id), remove, "削除しています。", dom.masterMessage));
+    row.className = "master-row";
     row.appendChild(text);
     row.appendChild(nameInput);
     row.appendChild(rename);
     row.appendChild(button);
+    row.appendChild(remove);
     return row;
+  }
+
+  async function deleteMaster(entity, id) {
+    const result = await callApi("master.delete", { entity, id });
+    setText(dom.masterMessage, result.outcome === "success" ? "削除しました。" : outcomeMessage(result));
+    if (result.outcome === "success") {
+      masters = null;
+      clearFetched();
+      await openMasters();
+    }
   }
 
   async function createMaster() {
