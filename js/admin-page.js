@@ -75,6 +75,7 @@ export function collectAdminDom(document) {
     navInventory: byId("nav-inventory"),
     navDisposal: byId("nav-disposal"),
     navSettings: byId("nav-settings"),
+    navMasters: byId("nav-masters"),
     logoutButton: byId("logout-button"),
     sessionLabel: byId("session-label"),
     pageTitle: byId("page-title"),
@@ -87,6 +88,7 @@ export function collectAdminDom(document) {
       form: byId("view-form"),
       print: byId("view-print"),
       settings: byId("view-settings"),
+      masters: byId("view-masters"),
       inventory: byId("view-inventory"),
       disposal: byId("view-disposal"),
     },
@@ -172,6 +174,18 @@ export function collectAdminDom(document) {
     source: byId("field-source"),
     url: byId("field-url"),
     note: byId("field-note"),
+    quantity: byId("field-quantity"),
+    quantityWrap: byId("field-quantity-wrap"),
+    bulkLocation: byId("bulk-location"),
+    bulkCondition: byId("bulk-condition"),
+    bulkApplyButton: byId("bulk-apply-button"),
+    masterEntity: byId("master-entity"),
+    masterName: byId("master-name"),
+    masterCategory: byId("master-category"),
+    masterDetail: byId("master-detail"),
+    masterCreateButton: byId("master-create-button"),
+    masterMessage: byId("master-message"),
+    masterList: byId("master-list"),
     formErrors: byId("form-errors"),
     formResult: byId("form-result"),
     saveButton: byId("save-button"),
@@ -211,6 +225,7 @@ export function bindAdminPage(dom, options) {
   const selectedAssets = new Set();
   let disposalAsset = null;
   let listState = blankFilters();
+  let lastListItems = [];
   let listTotal = 0;
   let printAssetId = "";
   let apiEndpoint = "";
@@ -455,6 +470,12 @@ export function bindAdminPage(dom, options) {
     fillSelect(dom.filters.locationId, locationChoices(masters.locations, "", true), "locationId", dom.filters.locationId.value, "すべて");
     fillPairs(dom.filters.condition, Object.entries(CONDITION_LABELS), dom.filters.condition.value, "すべて");
     fillPairs(dom.filters.lifecycle, Object.entries(LIFECYCLE_LABELS), dom.filters.lifecycle.value, "すべて");
+    if (dom.bulkLocation) {
+      fillSelect(dom.bulkLocation, locationChoices(masters.locations, "", true), "locationId", dom.bulkLocation.value, "変更しない");
+    }
+    if (dom.bulkCondition) {
+      fillPairs(dom.bulkCondition, Object.entries(CONDITION_LABELS), dom.bulkCondition.value, "変更しない");
+    }
   }
 
   function refreshFormMasters(selected) {
@@ -633,6 +654,7 @@ export function bindAdminPage(dom, options) {
       row.appendChild(action);
       return row;
     });
+    lastListItems = data.items || [];
     replace(dom.listBody, ...rows);
     const pages = Math.max(1, Math.ceil((data.total || 0) / PAGE_SIZE));
     setText(dom.pageLabel, `${data.page} / ${pages}（全${data.total}件）`);
@@ -683,6 +705,9 @@ export function bindAdminPage(dom, options) {
   function fillForm(record) {
     asset = record;
     dom.readonlyBlock.hidden = !record;
+    if (dom.quantityWrap) {
+      dom.quantityWrap.hidden = !!record;
+    }
     if (record) {
       setText(dom.readonlyAssetNo, record.assetNo);
       setText(dom.readonlyAssetId, record.assetId);
@@ -726,6 +751,12 @@ export function bindAdminPage(dom, options) {
     dom.month.disabled = false;
     dom.readonlyBlock.hidden = true;
     dom.openQrButton.hidden = true;
+    if (dom.quantityWrap) {
+      dom.quantityWrap.hidden = false;
+    }
+    if (dom.quantity) {
+      dom.quantity.value = "1";
+    }
     setText(dom.formResult, "");
     showErrors({});
     refreshFormMasters();
@@ -1224,6 +1255,10 @@ export function bindAdminPage(dom, options) {
       await openSettings();
       return;
     }
+    if (route.name === "masters") {
+      await openMasters();
+      return;
+    }
     if (route.name === "inventory") {
       await openInventory(route.runId || "");
       return;
@@ -1258,30 +1293,55 @@ export function bindAdminPage(dom, options) {
       return;
     }
     showErrors({});
-    const decision = resendDecision(mutation, built.payload);
+    const payload = { ...built.payload };
+    if (mode === "create" && dom.quantity) {
+      const quantity = Number(dom.quantity.value || "1");
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 30) {
+        setText(dom.formResult, "数量は1から30です。");
+        return;
+      }
+      if (quantity > 1) {
+        payload.quantity = quantity;
+      }
+    }
+    const decision = resendDecision(mutation, payload);
     if (decision.code === "PAYLOAD_CHANGED") {
       setText(dom.alert, "結果が不明、または復旧待ちの内容と入力が違います。同じ要求では送れません。");
       return;
     }
     const requestId = decision.ok ? decision.requestId : nextRequestId();
-    mutation = { status: "sending", requestId, payload: built.payload };
-    const result = await callApi(mode === "edit" ? "asset.update" : "asset.create", built.payload, requestId);
+    mutation = { status: "sending", requestId, payload };
+    const result = await callApi(mode === "edit" ? "asset.update" : "asset.create", payload, requestId);
     if (result.outcome === "success" && result.data && result.data.asset) {
-      mutation = { status: "success", requestId, payload: built.payload };
+      mutation = { status: "success", requestId, payload };
       clearFetched();
+      const created = result.data.assets && result.data.assets.length > 1
+        ? result.data.assets.map((item) => item.asset)
+        : [result.data.asset];
+      for (const record of created) {
+        knownAssets.set(record.assetId, record);
+        selectedAssets.add(record.assetId);
+      }
       asset = result.data.asset;
-      knownAssets.set(asset.assetId, asset);
       mode = "edit";
       fillForm(asset);
       dom.openQrButton.hidden = false;
-      setText(dom.formResult, `登録内容を保存しました。資産番号は ${asset.assetNo} です。`);
+      if (dom.quantityWrap) {
+        dom.quantityWrap.hidden = true;
+      }
+      setText(dom.formResult, created.length > 1
+        ? `${created.length}件を登録しました。資産番号は ${created.map((record) => record.assetNo).join("、")} です。`
+        : `登録内容を保存しました。資産番号は ${asset.assetNo} です。`);
+      if (created.length > 1) {
+        await openBulkPrint();
+      }
       setText(dom.alert, "");
       refreshMutationButtons();
       return;
     }
     mutation = result.outcome === "unknown"
-      ? { status: "unknown", requestId, payload: built.payload }
-      : { status: "error", requestId, payload: built.payload, error: result.error };
+      ? { status: "unknown", requestId, payload }
+      : { status: "error", requestId, payload, error: result.error };
     setText(dom.formResult, "");
     setText(dom.alert, outcomeMessage(result));
     refreshMutationButtons();
@@ -1355,9 +1415,18 @@ export function bindAdminPage(dom, options) {
   dom.navDashboard.addEventListener("click", () => go("/dashboard"));
   dom.navAssets.addEventListener("click", () => go("/assets"));
   dom.navNew.addEventListener("click", () => go("/assets/new"));
-  if (dom.navSettings) {
-    dom.navSettings.addEventListener("click", () => go("/settings"));
-  }
+    if (dom.navSettings) {
+      dom.navSettings.addEventListener("click", () => go("/settings"));
+    }
+    if (dom.navMasters) {
+      dom.navMasters.addEventListener("click", () => go("/masters"));
+    }
+    if (dom.bulkApplyButton) {
+      dom.bulkApplyButton.addEventListener("click", () => guard(() => applyBulkEdit()));
+    }
+    if (dom.masterCreateButton) {
+      dom.masterCreateButton.addEventListener("click", () => guard(() => createMaster()));
+    }
   if (dom.navInventory) {
     dom.navInventory.addEventListener("click", () => go("/inventory"));
   }
@@ -1420,7 +1489,9 @@ export function bindAdminPage(dom, options) {
         });
         setText(dom.loginMessage, result.outcome === "success"
           ? "登録済みの通知先へ案内を送りました。届かない場合は、システム所有者に連絡してください。"
-          : outcomeMessage(result));
+          : result.error && result.error.code === "INTERNAL_ERROR"
+            ? "メールを送れませんでした。GASの実行アカウントでメール送信の権限を許可してください。"
+            : outcomeMessage(result));
       } catch {
         setText(dom.loginMessage, outcomeMessage({ outcome: "unknown" }));
       }
@@ -1666,6 +1737,150 @@ export function bindAdminPage(dom, options) {
     }
     showShell();
     await openRoute(options.hash || "#/dashboard");
+  }
+
+  const progressTimer = setInterval(() => {
+    if (!dom.app || dom.app.hidden || !dom.views.dashboard || dom.views.dashboard.hidden) {
+      return;
+    }
+    openDashboard();
+  }, 30000);
+  if (typeof progressTimer.unref === "function") {
+    progressTimer.unref();
+  }
+
+  async function applyBulkEdit() {
+    const locationId = dom.bulkLocation ? dom.bulkLocation.value : "";
+    const condition = dom.bulkCondition ? dom.bulkCondition.value : "";
+    if (!locationId && !condition) {
+      setText(dom.listMessage, "変更する保管場所か状態を選んでください。");
+      return;
+    }
+    const assetIds = [];
+    for (const assetId of selectedAssets) {
+      const item = lastListItems.find((row) => row.assetId === assetId) || knownAssets.get(assetId);
+      if (!item || !item.version) {
+        setText(dom.listMessage, "選択した資産の版が分かりません。一覧を読み直してください。");
+        return;
+      }
+      assetIds.push({ assetId, expectedVersion: item.version });
+    }
+    if (assetIds.length === 0) {
+      setText(dom.listMessage, "資産を選択してください。");
+      return;
+    }
+    const payload = { assetIds };
+    if (locationId) {
+      payload.locationId = locationId;
+    }
+    if (condition) {
+      payload.condition = condition;
+    }
+    const result = await callApi("asset.updateMany", payload);
+    if (result.outcome !== "success" || !result.data) {
+      setText(dom.listMessage, outcomeMessage(result));
+      return;
+    }
+    const succeeded = result.data.succeeded || [];
+    const failed = result.data.failed || [];
+    const failedText = failed.map((item) => {
+      const known = lastListItems.find((row) => row.assetId === item.assetId);
+      return `${known ? known.assetNo : item.assetId} ${item.code}`;
+    }).join("、");
+    setText(dom.listMessage, `変更できた資産 ${succeeded.length}件。失敗 ${failed.length}件。${failedText}`);
+    clearFetched();
+    await openList();
+  }
+
+  async function openMasters() {
+    const token = beginView();
+    showOnly("masters");
+    setText(dom.pageTitle, "マスタ");
+    if (!await ensureMasters()) {
+      return;
+    }
+    if (!viewCurrent(token) || !dom.masterList) {
+      return;
+    }
+    if (dom.masterCategory) {
+      fillSelect(dom.masterCategory, categoryChoices(masters.categories, "", false), "categoryId", dom.masterCategory.value, "選択してください");
+    }
+    renderMasterList();
+  }
+
+  function renderMasterList() {
+    const rows = [];
+    for (const category of masters.categories) {
+      rows.push(masterRow("category", category.categoryId, `カテゴリ ${category.code} ${category.name}`, category.enabled));
+    }
+    for (const itemType of masters.itemTypes) {
+      rows.push(masterRow("itemType", itemType.itemTypeId, `品目 ${itemType.code} ${itemType.name}`, itemType.enabled));
+    }
+    for (const location of masters.locations) {
+      rows.push(masterRow("location", location.locationId, `保管場所 ${location.name}`, location.enabled));
+    }
+    replace(dom.masterList, ...rows);
+  }
+
+  function masterRow(entity, id, label, enabled) {
+    const row = createElement("div");
+    const text = createElement("span");
+    text.textContent = `${label} ${enabled ? "有効" : "無効"}`;
+    const button = createElement("button");
+    button.type = "button";
+    button.textContent = enabled ? "無効化" : "再有効化";
+    button.addEventListener("click", () => guard(() => updateMaster(entity, id, { enabled: !enabled })));
+    const nameInput = createElement("input");
+    nameInput.value = "";
+    const rename = createElement("button");
+    rename.type = "button";
+    rename.textContent = "名前を変更";
+    rename.addEventListener("click", () => guard(() => updateMaster(entity, id, { name: nameInput.value })));
+    row.appendChild(text);
+    row.appendChild(nameInput);
+    row.appendChild(rename);
+    row.appendChild(button);
+    return row;
+  }
+
+  async function createMaster() {
+    const entity = dom.masterEntity ? dom.masterEntity.value : "";
+    const name = dom.masterName ? dom.masterName.value.trim() : "";
+    if (!name) {
+      setText(dom.masterMessage, "名前を入力してください。");
+      return;
+    }
+    const payload = { entity, name };
+    if (entity === "itemType") {
+      payload.categoryId = dom.masterCategory ? dom.masterCategory.value : "";
+    }
+    if (entity === "location" && dom.masterDetail && dom.masterDetail.checked) {
+      payload.allowDetail = true;
+    }
+    const result = await callApi("master.create", payload);
+    setText(dom.masterMessage, result.outcome === "success" ? "追加しました。" : outcomeMessage(result));
+    if (result.outcome === "success") {
+      masters = null;
+      clearFetched();
+      await openMasters();
+    }
+  }
+
+  async function updateMaster(entity, id, changes) {
+    const payload = { entity, id };
+    if (typeof changes.enabled === "boolean") {
+      payload.enabled = changes.enabled;
+    }
+    if (changes.name && changes.name.trim()) {
+      payload.name = changes.name.trim();
+    }
+    const result = await callApi("master.update", payload);
+    setText(dom.masterMessage, result.outcome === "success" ? "更新しました。" : outcomeMessage(result));
+    if (result.outcome === "success") {
+      masters = null;
+      clearFetched();
+      await openMasters();
+    }
   }
 
   return { ready, setText, renderUrl };

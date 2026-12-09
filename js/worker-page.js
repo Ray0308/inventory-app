@@ -188,7 +188,7 @@ export function bindWorkerPage(dom, options = {}) {
       return;
     }
     asset = found;
-    condition = "";
+    condition = "A";
     photoBase64 = "";
     pending = null;
     dom.resendButton.hidden = true;
@@ -203,18 +203,52 @@ export function bindWorkerPage(dom, options = {}) {
     setText(dom.assetItemType, asset.itemTypeName);
     setText(dom.assetLocation, asset.locationName);
     setText(dom.assetCondition, asset.condition);
-    setText(dom.confirmMessage, asset.checked ? "確認済みです。別の状態を登録すると履歴が追加されます。" : "");
+    const warning = asset.checked
+      ? `この棚卸しでは確認済みです。${asset.lastCheckedAt || ""} ${asset.lastCheckedBy || ""} 登録済み状態 ${asset.lastCondition || ""}。必要なら再登録できます。`
+      : "";
+    setText(dom.confirmMessage, warning);
     dom.note.value = "";
     dom.choices.replaceChildren();
     for (const [value, label] of CONDITIONS) {
       const button = (options.createElement || document.createElement.bind(document))("button");
       button.type = "button";
       button.textContent = label;
+      if (value === condition) {
+        button.setAttribute("aria-pressed", "true");
+      }
       button.addEventListener("click", () => {
         condition = value;
-        setText(dom.confirmMessage, label);
+        setText(dom.confirmMessage, warning ? `${warning} 選択中 ${label}` : label);
       });
       dom.choices.appendChild(button);
+    }
+  }
+
+  function notifySaved(name, savedCondition) {
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate(80);
+    }
+    const audioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (audioContext) {
+      try {
+        const context = new audioContext();
+        const oscillator = context.createOscillator();
+        oscillator.frequency.value = 880;
+        oscillator.connect(context.destination);
+        oscillator.start();
+        oscillator.stop(context.currentTime + 0.12);
+      } catch {
+        // 音を出せない端末でも登録結果は画面に出す。
+      }
+    }
+    setText(dom.scanMessage, `${name} を状態 ${savedCondition} で登録しました。`);
+    const timer = setTimeout(() => {
+      if (dom.scanMessage && dom.scanMessage.textContent.includes("登録しました")) {
+        setText(dom.scanMessage, "次のQRを読み取れます。");
+      }
+    }, 3000);
+    if (typeof timer.unref === "function") {
+      timer.unref();
     }
   }
 
@@ -232,6 +266,7 @@ export function bindWorkerPage(dom, options = {}) {
       expectedVersion: asset.version,
       condition,
       note: dom.note.value,
+      workerName: dom.workerName ? dom.workerName.value : "",
     };
     if (photoBase64) {
       payload.photoBase64 = photoBase64;
@@ -255,10 +290,12 @@ export function bindWorkerPage(dom, options = {}) {
     }
     pending = null;
     dom.resendButton.hidden = true;
+    const savedName = asset.name;
+    const savedCondition = condition;
     asset = null;
-    condition = "";
+    condition = "A";
     show("scan");
-    setText(dom.scanMessage, "登録しました。次のQRを読み取れます。");
+    notifySaved(savedName, savedCondition);
   }
 
   async function readPhoto(file) {
@@ -301,8 +338,13 @@ export function bindWorkerPage(dom, options = {}) {
       return;
     }
     const pin = dom.pin.value;
+    const workerName = dom.workerName ? dom.workerName.value.trim() : "";
+    if (!workerName) {
+      setText(dom.loginMessage, "作業者名を入力してください。");
+      return;
+    }
     dom.pin.value = "";
-    const result = await client().loginWorker(pin);
+    const result = await client().loginWorker(pin, workerName);
     if (result.outcome !== "success" || !result.data || result.data.role !== "WORKER") {
       setText(dom.loginMessage, outcomeMessage(result) || "ログインできません。");
       return;
@@ -451,6 +493,7 @@ if (typeof document !== "undefined" && document.getElementById("worker-pin")) {
     scan: byId("scan-view"),
     confirm: byId("confirm-view"),
     pin: byId("worker-pin"),
+    workerName: byId("worker-name"),
     loginButton: byId("login-button"),
     loginMessage: byId("login-message"),
     setupMessage: byId("setup-message"),

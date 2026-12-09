@@ -43,6 +43,7 @@
         <button id="nav-new" type="button">新規登録</button>
         <button id="nav-inventory" type="button">棚卸し管理</button>
         <button id="nav-disposal" type="button">廃棄管理</button>
+        <button id="nav-masters" type="button">マスタ</button>
         <button id="nav-settings" type="button">システム設定</button>
       </nav>
     </aside>
@@ -93,6 +94,13 @@
             <select id="filter-lifecycle"></select>
           </label>
           <button id="search-button" type="button">検索</button>
+          <label>一括の保管場所
+            <select id="bulk-location"></select>
+          </label>
+          <label>一括の状態
+            <select id="bulk-condition"></select>
+          </label>
+          <button id="bulk-apply-button" type="button">選択項目だけ変更</button>
           <button id="print-selected-button" type="button">選択したQRを印刷</button>
           <button id="clear-selection-button" type="button">選択解除</button>
           <p id="selection-count"></p>
@@ -138,6 +146,9 @@
           </label>
           <label class="required">資産名
             <input id="field-name" type="text" maxlength="200" required>
+          </label>
+          <label id="field-quantity-wrap">数量
+            <input id="field-quantity" type="number" min="1" max="30" value="1">
           </label>
           <label class="required">保管場所
             <select id="field-location" required></select>
@@ -222,6 +233,30 @@
           <div id="inventory-history"></div>
         </section>
         <p id="inventory-message" role="status"></p>
+      </section>
+      <section id="view-masters" class="view" hidden>
+        <form id="master-form" class="panel">
+          <label>種類
+            <select id="master-entity">
+              <option value="category">カテゴリ</option>
+              <option value="itemType">品目</option>
+              <option value="location">保管場所</option>
+            </select>
+          </label>
+          <label>名前
+            <input id="master-name" type="text" maxlength="200">
+          </label>
+          <label>品目のとき、属するカテゴリ
+            <select id="master-category"></select>
+          </label>
+          <label class="check">
+            <input id="master-detail" type="checkbox">
+            保管場所の詳細入力を必須にする
+          </label>
+          <button id="master-create-button" type="button">追加</button>
+          <p id="master-message"></p>
+        </form>
+        <div id="master-list"></div>
       </section>
       <section id="view-settings" class="view" hidden>
         <form id="settings-password-form" class="panel">

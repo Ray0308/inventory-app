@@ -25,8 +25,8 @@ export function validatePasswordChange(input) {
   if (next !== confirm) {
     return { ok: false, message: "新しいパスワードが一致しません。" };
   }
-  if (next.length < 16 || next.length > 200) {
-    return { ok: false, message: "新しいパスワードは16文字以上200文字以下です。" };
+  if (!validAdminPassword(next)) {
+    return { ok: false, message: "新しいパスワードは8文字以上200文字以下で、英大文字と数字を含めてください。" };
   }
   if (next === current) {
     return { ok: false, message: "新しいパスワードが現在と同じです。" };
@@ -52,11 +52,15 @@ export function validatePinChange(input) {
   return { ok: true, payload: { newPin: next } };
 }
 
+function validAdminPassword(value) {
+  return typeof value === "string" && value.length >= 8 && value.length <= 200 && /[A-Z]/.test(value) && /[0-9]/.test(value);
+}
+
 export function validateNewPassword(input) {
   const next = input && input.next;
   const confirm = input && input.confirm;
-  if (typeof next !== "string" || next.length < 16 || next.length > 200) {
-    return { ok: false, message: "新しいパスワードは16文字以上200文字以下です。" };
+  if (!validAdminPassword(next)) {
+    return { ok: false, message: "新しいパスワードは8文字以上200文字以下で、英大文字と数字を含めてください。" };
   }
   if (next !== confirm) {
     return { ok: false, message: "新しいパスワードが一致しません。" };

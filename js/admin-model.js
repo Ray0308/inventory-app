@@ -427,6 +427,9 @@ export function parseRoute(hash) {
   if (path === "/settings") {
     return { name: "settings" };
   }
+  if (path === "/masters") {
+    return { name: "masters" };
+  }
   if (path === "/inventory") {
     return { name: "inventory" };
   }

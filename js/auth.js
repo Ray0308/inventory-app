@@ -87,8 +87,12 @@ export function createAuthClient({
   }
 
   return {
-    loginWorker(pin) {
-      return login("auth.loginWorker", { pin });
+    loginWorker(pin, workerName) {
+      const payload = { pin };
+      if (workerName) {
+        payload.workerName = workerName;
+      }
+      return login("auth.loginWorker", payload);
     },
     loginAdmin(password) {
       return login("auth.loginAdmin", { password });
