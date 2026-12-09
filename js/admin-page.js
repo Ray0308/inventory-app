@@ -1410,16 +1410,20 @@ export function bindAdminPage(dom, options) {
         setText(dom.loginMessage, "APIの接続先が未設定です。環境設定へ登録してください。この画面からURLは入力できません。");
         return;
       }
-      const request = createApiRequest({ action: "auth.requestPasswordReset", payload: {} });
-      const result = await postApiRequest({
-        endpoint: apiEndpoint,
-        request,
-        fetchImpl: options.fetchImpl,
-        timeoutMs: 30000,
-      });
-      setText(dom.loginMessage, result.outcome === "success"
-        ? "登録済みの通知先へ案内を送りました。届かない場合は、システム所有者に連絡してください。"
-        : outcomeMessage(result));
+      try {
+        const request = createApiRequest({ action: "auth.requestPasswordReset", payload: {} });
+        const result = await postApiRequest({
+          endpoint: apiEndpoint,
+          request,
+          fetchImpl: options.fetchImpl,
+          timeoutMs: 30000,
+        });
+        setText(dom.loginMessage, result.outcome === "success"
+          ? "登録済みの通知先へ案内を送りました。届かない場合は、システム所有者に連絡してください。"
+          : outcomeMessage(result));
+      } catch {
+        setText(dom.loginMessage, outcomeMessage({ outcome: "unknown" }));
+      }
     }));
   }
   if (dom.resetButton) {
@@ -1437,22 +1441,27 @@ export function bindAdminPage(dom, options) {
       }
       const token = resetToken;
       resetToken = "";
-      const request = createApiRequest({
-        action: "auth.confirmPasswordReset",
-        payload: { resetToken: token, newPassword: checked.value },
-      });
-      const result = await postApiRequest({
-        endpoint: apiEndpoint,
-        request,
-        fetchImpl: options.fetchImpl,
-        timeoutMs: 30000,
-      });
-      if (result.outcome === "success") {
-        showLogin("パスワードを設定しました。ログインしてください。");
-        return;
+      try {
+        const request = createApiRequest({
+          action: "auth.confirmPasswordReset",
+          payload: { resetToken: token, newPassword: checked.value },
+        });
+        const result = await postApiRequest({
+          endpoint: apiEndpoint,
+          request,
+          fetchImpl: options.fetchImpl,
+          timeoutMs: 30000,
+        });
+        if (result.outcome === "success") {
+          showLogin("パスワードを設定しました。ログインしてください。");
+          return;
+        }
+        resetToken = token;
+        setText(dom.resetMessage, outcomeMessage(result));
+      } catch {
+        resetToken = token;
+        setText(dom.resetMessage, outcomeMessage({ outcome: "unknown" }));
       }
-      resetToken = token;
-      setText(dom.resetMessage, outcomeMessage(result));
     }));
   }
   if (dom.resetBackButton) {

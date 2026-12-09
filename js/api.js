@@ -1,6 +1,11 @@
 import { validateUuid } from "./validate.js";
 
-const LOGIN_ACTIONS = new Set(["auth.loginWorker", "auth.loginAdmin"]);
+const SESSIONLESS_ACTIONS = new Set([
+  "auth.loginWorker",
+  "auth.loginAdmin",
+  "auth.requestPasswordReset",
+  "auth.confirmPasswordReset",
+]);
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 export function createRequestId() {
@@ -29,7 +34,7 @@ export function createApiRequest({
     requestId,
     payload,
   };
-  if (!LOGIN_ACTIONS.has(action)) {
+  if (!SESSIONLESS_ACTIONS.has(action)) {
     if (typeof token !== "string" || token.length === 0) {
       throw new Error("token is required");
     }
