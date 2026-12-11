@@ -1,6 +1,15 @@
 import { createAuthClient, SESSION_KEY } from "./auth.js";
 import { createApiRequest, createRequestId, postApiRequest } from "./api.js";
 import { outcomeMessage } from "./admin-model.js";
+import {
+  clearPending,
+  dropPending,
+  listPending,
+  putPending,
+  recoverPending,
+  sameUserPayload,
+  scopeKey,
+} from "./pending-ops.js";
 import { resolveConfiguredEndpoint } from "./endpoint-config.js";
 import { validateAssetNo } from "./validate.js";
 import { createCameraReader, scanImageData } from "./qr-scan.js";
@@ -20,6 +29,8 @@ export function bindWorkerPage(dom, options = {}) {
   let run = null;
   let inPeriod = false;
   let asset = null;
+  let listOrigin = "scan";
+  let targetItems = [];
   let condition = "";
   let pending = null;
   let camera = null;
@@ -27,6 +38,13 @@ export function bindWorkerPage(dom, options = {}) {
   let homeToken = 0;
   let homeCache = null;
   let sessionTimer = null;
+  let sessionEpoch = 0;
+  let lookupGeneration = 0;
+  let photoGeneration = 0;
+  let photoStatus = "idle";
+  let photoOwner = null;
+  let confirmGeneration = 0;
+  const checkResults = new Map();
 
   function setText(node, value) {
     if (node) {
@@ -35,12 +53,24 @@ export function bindWorkerPage(dom, options = {}) {
   }
 
   function show(name) {
+    const leavingScan = dom.scan && dom.scan.hidden === false && name !== "scan";
+    const leavingConfirm = dom.confirm && dom.confirm.hidden === false && name !== "confirm";
     dom.login.hidden = name !== "login";
     dom.home.hidden = name !== "home";
     dom.scan.hidden = name !== "scan";
     dom.confirm.hidden = name !== "confirm";
+    if (dom.list) {
+      dom.list.hidden = name !== "list";
+    }
     if (name !== "scan") {
       stopCamera();
+    }
+    if (leavingScan) {
+      lookupGeneration += 1;
+    }
+    if (leavingConfirm) {
+      confirmGeneration += 1;
+      cancelPhoto();
     }
   }
 
@@ -51,16 +81,60 @@ export function bindWorkerPage(dom, options = {}) {
     }
   }
 
+  function workerScope() {
+    const current = client().currentSession();
+    return current && current.token ? scopeKey(current.token) : "";
+  }
+
+  function rememberCheck(assetId, requestId, payload, state) {
+    const scope = workerScope();
+    if (!scope) {
+      return false;
+    }
+    if (state === "failed") {
+      dropPending(options.storage, scope, requestId);
+      checkResults.set(assetId, { requestId, payload, state });
+      return true;
+    }
+    const stored = putPending(options.storage, {
+      scope,
+      requestId,
+      action: "inventory.check",
+      subjectId: assetId,
+      payload,
+      status: state === "inflight" ? "sending" : state === "failed" ? "failed" : "unknown",
+      updatedAt: new Date(clock()).toISOString(),
+    });
+    if (stored || state === "unknown") checkResults.set(assetId, { requestId, payload, state });
+    return stored;
+  }
+
+  function storedCheck(assetId) {
+    const scope = workerScope();
+    if (!scope) {
+      return null;
+    }
+    const found = listPending(options.storage, scope, clock()).find((record) => record.action === "inventory.check" && record.subjectId === assetId
+      && (record.status === "unknown" || (record.status === "error" && record.error && record.error.code === "REPAIR_REQUIRED")));
+    return found ? { requestId: found.requestId, payload: found.payload, state: "unknown" } : null;
+  }
+
   function clearAuthenticatedState() {
+    clearPending(options.storage);
+    if (dom.note) dom.note.value = "";
     stopCamera();
+    sessionEpoch += 1;
     homeToken += 1;
+    lookupGeneration += 1;
+    confirmGeneration += 1;
     homeCache = null;
     run = null;
     inPeriod = false;
     asset = null;
     condition = "";
     pending = null;
-    photoBase64 = "";
+    checkResults.clear();
+    cancelPhoto();
   }
 
   function showLogin(message) {
@@ -121,7 +195,8 @@ export function bindWorkerPage(dom, options = {}) {
       fetchImpl: options.fetchImpl,
       timeoutMs: 30000,
     });
-    if (result.outcome === "business_error" && result.error && result.error.code === "UNAUTHENTICATED") {
+    if (result.outcome === "business_error" && result.error && result.error.code === "UNAUTHENTICATED"
+        && client().currentSession()?.token === session.token) {
       expireSession(outcomeMessage(result));
     }
     return result;
@@ -132,6 +207,9 @@ export function bindWorkerPage(dom, options = {}) {
       camera.stop();
       camera = null;
     }
+    if (dom.video) {
+      dom.video.hidden = true;
+    }
   }
 
   function paintHome(data) {
@@ -140,9 +218,15 @@ export function bindWorkerPage(dom, options = {}) {
     if (!run) {
       setText(dom.runMessage, "実施中の棚卸しはありません。");
       dom.scanButton.disabled = true;
+      if (dom.listButton) {
+        dom.listButton.disabled = true;
+      }
       return;
     }
     dom.scanButton.disabled = !inPeriod;
+    if (dom.listButton) {
+      dom.listButton.disabled = !inPeriod;
+    }
     setText(dom.runMessage, inPeriod
       ? `${run.name}（${run.startDate} から ${run.endDate}）`
       : `${run.name} は期間外です。確認は登録できません。`);
@@ -165,6 +249,9 @@ export function bindWorkerPage(dom, options = {}) {
     if (result.outcome !== "success" || !result.data) {
       setText(dom.runMessage, outcomeMessage(result));
       dom.scanButton.disabled = true;
+      if (dom.listButton) {
+        dom.listButton.disabled = true;
+      }
       return;
     }
     homeCache = result.data;
@@ -172,12 +259,149 @@ export function bindWorkerPage(dom, options = {}) {
     scheduleSessionExpiry();
   }
 
-  async function lookup(payload) {
-    if (!run || !inPeriod) {
-      setText(dom.scanMessage, "実施中の棚卸し期間だけ確認できます。");
+  function cancelPhoto() {
+    photoGeneration += 1;
+    photoOwner = null;
+    photoBase64 = "";
+    photoStatus = "idle";
+    if (dom.photoInput) {
+      dom.photoInput.value = "";
+    }
+    if (dom.photoPreview) {
+      dom.photoPreview.removeAttribute("src");
+    }
+    setText(dom.photoStatus, "");
+    syncSaveButton();
+  }
+
+  function photoCurrent(owner) {
+    return Boolean(owner
+      && owner.epoch === sessionEpoch
+      && owner.generation === photoGeneration
+      && owner.assetId
+      && asset
+      && asset.assetId === owner.assetId
+      && dom.confirm
+      && dom.confirm.hidden === false);
+  }
+
+  function syncSaveButton() {
+    if (!dom.saveButton) {
       return;
     }
-    setText(dom.scanMessage, "備品を確認しています。");
+    dom.saveButton.disabled = photoStatus === "loading" || photoStatus === "failed";
+  }
+
+  function lookupStillCurrent(generation, epoch) {
+    const onScan = dom.scan && dom.scan.hidden === false;
+    const onList = dom.list && dom.list.hidden === false;
+    return generation === lookupGeneration && epoch === sessionEpoch && (onScan || onList);
+  }
+
+  function statusLine() {
+    if (dom.list && dom.list.hidden === false) {
+      return dom.listMessage;
+    }
+    return dom.scanMessage;
+  }
+
+  async function showTargetList(notice) {
+    if (!dom.list || !run) {
+      return;
+    }
+    show("list");
+    setText(dom.listMessage, "対象を読み込んでいます。");
+    const items = [];
+    let page = 1;
+    let total = 0;
+    do {
+      const result = await callApi("inventory.targets", { runId: run.runId, view: "all", page, pageSize: 100 });
+      if (result.outcome !== "success" || !result.data) {
+        setText(dom.listMessage, outcomeMessage(result) || "対象一覧を取得できません。");
+        return;
+      }
+      items.push(...(result.data.items || []));
+      total = result.data.total || items.length;
+      page += 1;
+    } while (items.length < total && page <= 10);
+    targetItems = items;
+    paintTargets();
+    setText(dom.listMessage, notice || "");
+  }
+
+  function paintTargets() {
+    if (!dom.listItems) {
+      return;
+    }
+    const active = targetItems.filter((item) => !item.excluded);
+    const checkedCount = active.filter((item) => item.checked).length;
+    setText(dom.listProgress, `対象 ${active.length}　確認済み ${checkedCount}　未確認 ${active.length - checkedCount}`);
+    fillFilter(dom.listCategory, active.map((item) => item.categoryName || ""));
+    fillFilter(dom.listLocation, active.map((item) => item.locationName || ""));
+    const query = (dom.listSearch && dom.listSearch.value || "").trim();
+    const category = dom.listCategory ? dom.listCategory.value : "";
+    const location = dom.listLocation ? dom.listLocation.value : "";
+    const uncheckedOnly = dom.listUnchecked && dom.listUnchecked.checked;
+    const shown = active.filter((item) => {
+      if (uncheckedOnly && item.checked) {
+        return false;
+      }
+      if (category && item.categoryName !== category) {
+        return false;
+      }
+      if (location && item.locationName !== location) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return String(item.assetNo).includes(query) || String(item.name).includes(query);
+    });
+    dom.listItems.replaceChildren();
+    if (shown.length === 0) {
+      const empty = (options.createElement || document.createElement.bind(document))("p");
+      empty.textContent = "該当する資産はありません。";
+      dom.listItems.appendChild(empty);
+      return;
+    }
+    for (const item of shown) {
+      const button = (options.createElement || document.createElement.bind(document))("button");
+      button.type = "button";
+      button.textContent = `${item.assetNo} ${item.name} ${item.categoryName || ""} ${item.locationName || ""} ${item.checked ? "確認済み" : "未確認"}`;
+      button.addEventListener("click", () => lookup({ assetNo: item.assetNo }));
+      dom.listItems.appendChild(button);
+    }
+  }
+
+  function fillFilter(select, values) {
+    if (!select) {
+      return;
+    }
+    const current = select.value;
+    const unique = Array.from(new Set(values.filter(Boolean))).sort();
+    select.replaceChildren();
+    const all = (options.createElement || document.createElement.bind(document))("option");
+    all.value = "";
+    all.textContent = "すべて";
+    select.appendChild(all);
+    for (const value of unique) {
+      const option = (options.createElement || document.createElement.bind(document))("option");
+      option.value = value;
+      option.textContent = value;
+      select.appendChild(option);
+    }
+    select.value = unique.includes(current) ? current : "";
+  }
+
+  async function lookup(payload, generation) {
+    if (!run || !inPeriod) {
+      setText(statusLine(), "実施中の棚卸し期間だけ確認できます。");
+      return;
+    }
+    listOrigin = dom.list && dom.list.hidden === false ? "list" : "scan";
+    const requestGeneration = generation || (lookupGeneration += 1);
+    const epoch = sessionEpoch;
+    setText(statusLine(), "備品を確認しています。");
     if (dom.cameraButton) {
       dom.cameraButton.disabled = true;
     }
@@ -185,12 +409,15 @@ export function bindWorkerPage(dom, options = {}) {
     try {
       result = await callApi("inventory.lookup", { runId: run.runId, ...payload });
     } finally {
-      if (dom.cameraButton) {
+      if (lookupStillCurrent(requestGeneration, epoch) && dom.cameraButton) {
         dom.cameraButton.disabled = false;
       }
     }
-    if (result.outcome !== "success" || !result.data || !result.data.asset) {
-      setText(dom.scanMessage, `${outcomeMessage(result) || "資産を表示できません。"} QRか資産番号を確認して、もう一度読み取ってください。`);
+    if (!lookupStillCurrent(requestGeneration, epoch)) {
+      return;
+    }
+    if (!result || result.outcome !== "success" || !result.data || !result.data.asset) {
+      setText(statusLine(), `${outcomeMessage(result) || "資産を表示できません。"} QRか資産番号を確認して、もう一度読み取ってください。`);
       return;
     }
     const found = result.data.asset;
@@ -199,14 +426,15 @@ export function bindWorkerPage(dom, options = {}) {
       return;
     }
     asset = found;
-    condition = "A";
-    photoBase64 = "";
+    condition = "";
     pending = null;
     dom.resendButton.hidden = true;
     showAsset();
   }
 
   function showAsset() {
+    confirmGeneration += 1;
+    cancelPhoto();
     show("confirm");
     setText(dom.assetNo, asset.assetNo);
     setText(dom.assetName, asset.name);
@@ -219,6 +447,28 @@ export function bindWorkerPage(dom, options = {}) {
       : "";
     setText(dom.confirmMessage, warning);
     dom.note.value = "";
+    const prior = checkResults.get(asset.assetId) || storedCheck(asset.assetId);
+    if (prior && prior.state === "unknown") {
+      checkResults.set(asset.assetId, prior);
+    }
+    if (prior && prior.state === "unknown") {
+      dom.note.value = prior.payload.note || "";
+      if (dom.workerName && prior.payload.workerName) {
+        dom.workerName.value = prior.payload.workerName;
+      }
+      condition = prior.payload.condition || condition;
+      if (prior.payload.photoBase64) {
+        photoBase64 = prior.payload.photoBase64;
+        photoStatus = "ready";
+        photoOwner = { epoch: sessionEpoch, generation: photoGeneration, assetId: asset.assetId };
+        if (dom.photoPreview) {
+          dom.photoPreview.src = `data:image/jpeg;base64,${photoBase64}`;
+        }
+      }
+      pending = { requestId: prior.requestId, payload: prior.payload };
+      dom.resendButton.hidden = false;
+      setText(dom.confirmMessage, "結果が不明です。同じ内容で再送を押してください。");
+    }
     dom.choices.replaceChildren();
     for (const [value, label] of CONDITIONS) {
       const button = (options.createElement || document.createElement.bind(document))("button");
@@ -239,6 +489,9 @@ export function bindWorkerPage(dom, options = {}) {
         setText(dom.confirmMessage, warning ? `${warning} 選択中 ${label}` : label);
       });
       dom.choices.appendChild(button);
+    }
+    if (dom.confirmBackButton) {
+      dom.confirmBackButton.textContent = listOrigin === "list" ? "一覧へ戻る" : "読み取りへ戻る";
     }
   }
 
@@ -270,69 +523,147 @@ export function bindWorkerPage(dom, options = {}) {
     }
   }
 
+  function sameAssetVisible(targetId, epoch, view) {
+    return epoch === sessionEpoch
+      && view === confirmGeneration
+      && asset
+      && asset.assetId === targetId
+      && dom.confirm
+      && dom.confirm.hidden === false;
+  }
+
   async function save(forceSame) {
     if (!asset || !run) {
+      return;
+    }
+    if (photoStatus === "loading") {
+      setText(dom.confirmMessage, "写真を読み込んでいます。読み込みが終わるまで登録できません。");
+      return;
+    }
+    if (photoStatus === "failed") {
+      setText(dom.confirmMessage, "写真を読み込めませんでした。選び直すか、写真を外してから登録してください。");
       return;
     }
     if (!condition) {
       setText(dom.confirmMessage, "状態を選択してください。");
       return;
     }
+    const targetId = asset.assetId;
+    const existing = checkResults.get(targetId);
+    if (existing && existing.state === "inflight") {
+      setText(dom.confirmMessage, "この備品の登録結果を確認しています。");
+      return;
+    }
     if (dom.saveButton && dom.saveButton.disabled) {
       return;
     }
+    const payload = {
+      runId: run.runId,
+      assetId: targetId,
+      expectedVersion: asset.version,
+      condition,
+      note: dom.note.value,
+      workerName: dom.workerName ? dom.workerName.value : "",
+    };
+    if (photoBase64) {
+      if (!photoCurrent(photoOwner)) {
+        setText(dom.confirmMessage, "写真は別の操作のものです。選び直してください。");
+        return;
+      }
+      payload.photoBase64 = photoBase64;
+    }
+    let requestId = nextRequestId();
+    if (existing && existing.state === "unknown") {
+      if (!forceSame || !sameUserPayload(existing.payload, payload)) {
+        setText(dom.confirmMessage, "結果が不明です。備考と状態と写真を元に戻し、同じ内容で再送を押してください。版の番号が変わっていても、元の要求を照合します。");
+        dom.resendButton.hidden = false;
+        return;
+      }
+      requestId = existing.requestId;
+      payload.expectedVersion = existing.payload.expectedVersion;
+      payload.note = existing.payload.note;
+      payload.condition = existing.payload.condition;
+      payload.workerName = existing.payload.workerName;
+      if (existing.payload.photoBase64) {
+        payload.photoBase64 = existing.payload.photoBase64;
+      } else {
+        delete payload.photoBase64;
+      }
+    } else if (forceSame && pending && sameUserPayload(pending.payload, payload)) {
+      requestId = pending.requestId;
+      payload.expectedVersion = pending.payload.expectedVersion;
+    }
+    const epoch = sessionEpoch;
+    const view = confirmGeneration;
+    const keptMessage = dom.confirmMessage ? dom.confirmMessage.textContent : "";
     if (dom.saveButton) {
       dom.saveButton.disabled = true;
     }
-    const keptMessage = dom.confirmMessage ? dom.confirmMessage.textContent : "";
     setText(dom.confirmMessage, "登録しています。");
     try {
-      const payload = {
-        runId: run.runId,
-        assetId: asset.assetId,
-        expectedVersion: asset.version,
-        condition,
-        note: dom.note.value,
-        workerName: dom.workerName ? dom.workerName.value : "",
-      };
-      if (photoBase64) {
-        payload.photoBase64 = photoBase64;
-      }
-      let requestId = nextRequestId();
-      if (forceSame && pending && JSON.stringify(pending.payload) === JSON.stringify(payload)) {
-        requestId = pending.requestId;
+      if (!rememberCheck(targetId, requestId, payload, "inflight")) {
+        setText(dom.confirmMessage, "端末の保存領域を使えないため未送信です。入力は残っています。管理者に連絡するか、写真を外してやり直してください。");
+        return;
       }
       pending = { requestId, payload };
       const result = await callApi("inventory.check", payload, requestId);
-      if (result.outcome === "unknown" || (result.error && result.error.code === "REPAIR_REQUIRED")) {
-        dom.resendButton.hidden = false;
-        setText(dom.confirmMessage, `${outcomeMessage(result)} 入力は残っています。同じ内容のまま再送を押してください。`);
+      if (epoch !== sessionEpoch) {
+        return;
+      }
+      const current = checkResults.get(targetId);
+      if (!current || current.requestId !== requestId) {
+        return;
+      }
+      const stillHere = sameAssetVisible(targetId, epoch, view);
+      if (result.outcome === "unknown" || (result.error && result.error.code === "REPAIR_REQUIRED" && !result.error.blockedByOther)) {
+        rememberCheck(targetId, requestId, payload, "unknown");
+        if (stillHere) {
+          dom.resendButton.hidden = false;
+          setText(dom.confirmMessage, `${outcomeMessage(result)} 入力は残っています。同じ内容のまま再送を押してください。`);
+        }
         return;
       }
       if (result.outcome !== "success") {
+        rememberCheck(targetId, requestId, payload, "failed");
         pending = null;
-        dom.resendButton.hidden = true;
-        setText(dom.confirmMessage, `${outcomeMessage(result)} 入力は残っています。もう一度登録を押してください。`);
+        if (stillHere) {
+          dom.resendButton.hidden = true;
+          setText(dom.confirmMessage, `${outcomeMessage(result)} 入力は残っています。もう一度登録を押してください。`);
+        }
         return;
       }
+      checkResults.delete(targetId);
+      dropPending(options.storage, workerScope(), requestId);
       pending = null;
+      if (!stillHere) {
+        return;
+      }
       dom.resendButton.hidden = true;
       const savedName = asset.name;
       const savedCondition = condition;
       asset = null;
-      condition = "A";
-      show("scan");
-      notifySaved(savedName, savedCondition);
+      condition = "";
+      if (listOrigin === "list") {
+        await showTargetList(`${savedName} を状態 ${savedCondition} で登録しました。`);
+      } else {
+        show("scan");
+        notifySaved(savedName, savedCondition);
+      }
     } catch {
-      setText(dom.confirmMessage, keptMessage || "処理を完了できませんでした。通信を確認して、もう一度登録を押してください。");
+      if (sameAssetVisible(targetId, epoch, view)) {
+        setText(dom.confirmMessage, keptMessage || "処理を完了できませんでした。通信を確認して、もう一度登録を押してください。");
+      }
     } finally {
-      if (dom.saveButton) {
-        dom.saveButton.disabled = false;
+      if (sameAssetVisible(targetId, epoch, view) && dom.saveButton) {
+        dom.saveButton.disabled = photoStatus === "loading" || photoStatus === "failed";
       }
     }
   }
 
   async function readPhoto(file) {
+    if (options.readPhoto) {
+      return options.readPhoto(file);
+    }
     if (typeof createImageBitmap !== "function" || !dom.canvas || !dom.canvas.getContext) {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
@@ -389,8 +720,9 @@ export function bindWorkerPage(dom, options = {}) {
         setText(dom.loginMessage, `${outcomeMessage(result) || "ログインできません。"} 名前と4桁の数字を確認して、もう一度ログインを押してください。`);
         return;
       }
-      scheduleSessionExpiry();
-      await openHome();
+    scheduleSessionExpiry();
+    recoverPending(options.storage, workerScope(), clock());
+    await openHome();
     } catch {
       setText(dom.loginMessage, "処理を完了できませんでした。通信を確認して、もう一度ログインを押してください。");
     } finally {
@@ -398,17 +730,44 @@ export function bindWorkerPage(dom, options = {}) {
     }
   });
   dom.logoutButton.addEventListener("click", async () => {
+    const unresolved = [...checkResults.values()].some((item) => item.state === "unknown" || item.state === "inflight")
+      || listPending(options.storage, workerScope(), clock()).some((record) => record.status === "unknown" || record.status === "sending");
+    if (unresolved) {
+      const accepted = typeof options.confirm === "function"
+        ? options.confirm("結果が不明な登録が残っています。ログアウトすると、この画面から同じ要求を再送できなくなります。ログアウトしますか？") === true
+        : typeof confirm === "function" && confirm("結果が不明な登録が残っています。ログアウトすると、この画面から同じ要求を再送できなくなります。ログアウトしますか？");
+      if (!accepted) {
+        setText(dom.confirmMessage, "ログアウトを取り消しました。不明な要求は残しています。");
+        return;
+      }
+    }
     clearAuthenticatedState();
     await client().logout();
     showLogin("ログアウトしました。");
   });
   dom.scanButton.addEventListener("click", () => {
+    listOrigin = "scan";
     show("scan");
     setText(dom.scanMessage, "");
   });
+  if (dom.listButton) {
+    dom.listButton.addEventListener("click", () => showTargetList());
+  }
+  if (dom.listBackButton) {
+    dom.listBackButton.addEventListener("click", () => openHome());
+  }
+  for (const filter of [dom.listSearch, dom.listCategory, dom.listLocation, dom.listUnchecked]) {
+    if (filter) {
+      filter.addEventListener("input", () => paintTargets());
+      filter.addEventListener("change", () => paintTargets());
+    }
+  }
   dom.scanBackButton.addEventListener("click", () => openHome());
   dom.cameraButton.addEventListener("click", async () => {
     stopCamera();
+    if (dom.video) {
+      dom.video.hidden = false;
+    }
     camera = createCameraReader({
       video: dom.video,
       canvas: dom.canvas,
@@ -430,12 +789,22 @@ export function bindWorkerPage(dom, options = {}) {
     if (!file) {
       return;
     }
-    const found = await readFile(file);
-    if (!found.ok) {
-      setText(dom.scanMessage, found.code === "INVALID" ? "QRの形式が違います。" : "QRを読み取れません。");
+    const generation = lookupGeneration += 1;
+    const epoch = sessionEpoch;
+    let found;
+    try {
+      found = await readFile(file);
+    } catch {
+      found = { ok: false };
+    }
+    if (!lookupStillCurrent(generation, epoch)) {
       return;
     }
-    await lookup({ qr: found.value });
+    if (!found || !found.ok) {
+      setText(dom.scanMessage, found && found.code === "INVALID" ? "QRの形式が違います。" : "QRを読み取れません。");
+      return;
+    }
+    await lookup({ qr: found.value }, generation);
   });
   dom.assetNoButton.addEventListener("click", async () => {
     const assetNo = dom.assetNoInput.value.trim();
@@ -448,26 +817,59 @@ export function bindWorkerPage(dom, options = {}) {
   if (dom.photoInput) {
     dom.photoInput.addEventListener("change", async () => {
       const file = dom.photoInput.files && dom.photoInput.files[0];
-      if (!file) {
+      if (!file || !asset) {
         return;
       }
-      photoBase64 = await readPhoto(file);
+      photoGeneration += 1;
+      const owner = { epoch: sessionEpoch, generation: photoGeneration, assetId: asset.assetId };
+      photoOwner = owner;
+      photoBase64 = "";
+      photoStatus = "loading";
       if (dom.photoPreview) {
-        dom.photoPreview.src = `data:image/jpeg;base64,${photoBase64}`;
+        dom.photoPreview.removeAttribute("src");
+      }
+      setText(dom.photoStatus, "写真を読み込んでいます。");
+      syncSaveButton();
+      try {
+        const encoded = await readPhoto(file);
+        if (!photoCurrent(owner)) {
+          return;
+        }
+        photoBase64 = encoded;
+        photoStatus = "ready";
+        if (dom.photoPreview) {
+          dom.photoPreview.src = `data:image/jpeg;base64,${photoBase64}`;
+        }
+        setText(dom.photoStatus, "写真を読み込みました。");
+      } catch {
+        if (!photoCurrent(owner)) {
+          return;
+        }
+        photoBase64 = "";
+        photoStatus = "failed";
+        if (dom.photoPreview) {
+          dom.photoPreview.removeAttribute("src");
+        }
+        setText(dom.photoStatus, "写真を読み込めませんでした。選び直すか、写真を外してください。");
+      } finally {
+        if (photoCurrent(owner)) {
+          syncSaveButton();
+        }
       }
     });
   }
   if (dom.photoClearButton) {
     dom.photoClearButton.addEventListener("click", () => {
-      photoBase64 = "";
-      if (dom.photoPreview) {
-        dom.photoPreview.removeAttribute("src");
-      }
+      cancelPhoto();
+      setText(dom.confirmMessage, "写真を外しました。");
     });
   }
   dom.saveButton.addEventListener("click", () => save(false));
   dom.resendButton.addEventListener("click", () => save(true));
   dom.confirmBackButton.addEventListener("click", () => {
+    if (listOrigin === "list") {
+      return showTargetList();
+    }
     show("scan");
   });
   if (options.documentTarget) {
@@ -514,12 +916,14 @@ export function bindWorkerPage(dom, options = {}) {
     }
     const session = client().currentSession();
     if (!session || session.role !== "WORKER") {
+      clearPending(options.storage);
       if (session) {
         options.storage.removeItem(SESSION_KEY);
       }
       showLogin(session ? "作業者としてログインしてください。" : "");
       return;
     }
+    recoverPending(options.storage, workerScope(), clock());
     await openHome();
   }
 
@@ -543,6 +947,16 @@ if (typeof document !== "undefined" && document.getElementById("worker-pin")) {
     loginMessage: byId("login-message"),
     setupMessage: byId("setup-message"),
     runMessage: byId("run-message"),
+    listButton: byId("list-button"),
+    list: byId("list-view"),
+    listProgress: byId("list-progress"),
+    listSearch: byId("list-search"),
+    listCategory: byId("list-category"),
+    listLocation: byId("list-location"),
+    listUnchecked: byId("list-unchecked"),
+    listItems: byId("list-items"),
+    listMessage: byId("list-message"),
+    listBackButton: byId("list-back-button"),
     scanButton: byId("scan-button"),
     logoutButton: byId("logout-button"),
     video: byId("camera-video"),
@@ -562,6 +976,7 @@ if (typeof document !== "undefined" && document.getElementById("worker-pin")) {
     choices: byId("condition-choices"),
     note: byId("check-note"),
     photoInput: byId("photo-input"),
+    photoStatus: byId("photo-status"),
     photoPreview: byId("photo-preview"),
     photoClearButton: byId("photo-clear-button"),
     saveButton: byId("save-button"),

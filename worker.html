@@ -24,12 +24,30 @@
   <section id="home-view" class="panel" hidden>
     <h1>棚卸し</h1>
     <p id="run-message"></p>
+    <button id="list-button" type="button">対象一覧</button>
     <button id="scan-button" type="button">QRを読み取る</button>
     <button id="logout-button" type="button">ログアウト</button>
   </section>
+  <section id="list-view" class="panel" hidden>
+    <h1>棚卸し対象</h1>
+    <p id="list-progress"></p>
+    <label>探す
+      <input id="list-search" type="search" autocomplete="off" placeholder="資産番号・資産名">
+    </label>
+    <label>分類
+      <select id="list-category"><option value="">すべて</option></select>
+    </label>
+    <label>保管場所
+      <select id="list-location"><option value="">すべて</option></select>
+    </label>
+    <label class="check"><input id="list-unchecked" type="checkbox">未確認だけ</label>
+    <div id="list-items"></div>
+    <p id="list-message" role="status"></p>
+    <button id="list-back-button" type="button">戻る</button>
+  </section>
   <section id="scan-view" class="panel" hidden>
     <h1>QR読み取り</h1>
-    <video id="camera-video" playsinline autoplay muted></video>
+    <video id="camera-video" playsinline autoplay muted hidden></video>
     <canvas id="camera-canvas" hidden></canvas>
     <p id="scan-message" role="status"></p>
     <button id="camera-button" type="button">カメラを起動</button>
@@ -59,6 +77,7 @@
     <label>写真
       <input id="photo-input" type="file" accept="image/*" capture="environment">
     </label>
+    <p id="photo-status" role="status"></p>
     <img id="photo-preview" alt="">
     <button id="photo-clear-button" type="button">写真を外す</button>
     <button id="save-button" type="button">登録</button>

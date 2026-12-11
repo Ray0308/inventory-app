@@ -379,7 +379,11 @@ export function outcomeMessage(result) {
     return "";
   }
   const code = result.error && result.error.code;
+  if (result.error?.blockedByOther) {
+    return "別の未完了操作があります。この操作は保存されていません。管理者に連絡してください。";
+  }
   const messages = {
+    RUN_DELETED: "この要求の期間は削除済みです。必要なら新しい操作で作成してください。",
     UNAUTHENTICATED: "認証期限が切れているか、ログインされていません。再度ログインしてください。",
     FORBIDDEN: "管理者だけが操作できます。",
     VALIDATION_ERROR: "入力内容を確認してください。",
@@ -398,6 +402,10 @@ export function outcomeMessage(result) {
     MASTER_HAS_ITEMS: "このカテゴリには品目があるため削除できません。先に品目を削除するか、無効化してください。",
     MASTER_IN_USE: "資産または過去の棚卸し履歴で使われているため削除できません。無効化はできます。",
     RUN_PROTECTED: "開始済みまたは終了済みの棚卸しは削除できません。履歴は残します。",
+    RUN_DATES_LOCKED: "確認が始まった期間の日付は変えられません。名前は直せます。",
+    CANCELLED: "この操作は取り消されています。同じ要求ではやり直せません。",
+    PARTIAL_SAVE: "一部が保存されているため取り消せません。未完了の保存から復旧してください。",
+    ALREADY_COMMITTED: "この操作は保存済みです。",
     INTERNAL_ERROR: "処理を完了できませんでした。通信を確認して、もう一度操作してください。",
   };
   return messages[code] || "処理できませんでした。";

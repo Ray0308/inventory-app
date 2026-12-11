@@ -142,6 +142,7 @@ export async function postApiRequest({
         code: parsed.error.code,
         message: typeof parsed.error.message === "string" ? parsed.error.message : "",
         retryable: parsed.error.retryable === true,
+        ...(parsed.error.blockedByOther === true ? { blockedByOther: true } : {}),
       },
       request: requestSnapshot,
     };
