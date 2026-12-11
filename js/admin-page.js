@@ -2129,6 +2129,7 @@ export function bindAdminPage(dom, options) {
       label.appendChild(canvas);
       label.appendChild(number);
       label.appendChild(name);
+      dom.printSheet.appendChild(label);
       drawn += 1;
     }
     return drawn;
