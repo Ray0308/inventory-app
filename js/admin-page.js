@@ -1338,6 +1338,11 @@ export function bindAdminPage(dom, options) {
   async function openPrint(assetId) {
     const token = beginView();
     printAssetId = assetId;
+    replace(dom.printSheet);
+    const single = singleLabel();
+    if (single) {
+      single.hidden = false;
+    }
     showOnly("print");
     setText(dom.pageTitle, "QRラベル");
     const local = (asset && asset.assetId === assetId ? asset : null) || knownAssets.get(assetId);
@@ -2135,13 +2140,21 @@ export function bindAdminPage(dom, options) {
     return drawn;
   }
 
+  function singleLabel() {
+    return dom.qrCanvas && dom.qrCanvas.parentElement;
+  }
+
   function showQrLabels(records, skipped) {
     const drawn = paintQrLabels(records);
+    const single = singleLabel();
+    if (single) {
+      single.hidden = true;
+    }
     showOnly("print");
     setText(dom.pageTitle, `QRラベル ${drawn}件`);
     const omitted = skipped > 0 ? `${skipped}件は番号か名前が無いため出していません。` : "";
     setText(dom.printMessage, drawn > 0
-      ? `${drawn}件のQRを用意しました。印刷を押すと、この画面のラベルだけが出ます。${omitted}`
+      ? `${drawn}件のQRを用意しました。1ページに複数枚並びます。印刷を押すと、この画面のラベルだけが出ます。${omitted}`
       : "印刷できるQRがありません。");
   }
 

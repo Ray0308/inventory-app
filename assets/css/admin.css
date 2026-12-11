@@ -360,13 +360,22 @@ button.danger {
   align-items: center;
 }
 
+#print-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 3mm;
+}
+
 .qr-label {
   width: var(--label-width);
-  min-height: var(--label-height);
+  height: var(--label-height);
   padding: 2mm;
   background: #fff;
   color: #000;
   border: 0.2mm solid #000;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .qr-label p {
@@ -508,6 +517,15 @@ summary {
   }
   #app-view { display: block !important; }
   #view-print { display: block !important; }
-  .qr-label { border-color: #000; break-after: page; }
-  .qr-label:last-child { break-after: auto; }
+  #print-sheet {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2mm;
+  }
+  .qr-label { border-color: #000; }
+}
+
+@page {
+  size: A4;
+  margin: 8mm;
 }
