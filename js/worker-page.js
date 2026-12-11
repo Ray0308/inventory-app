@@ -143,6 +143,69 @@ export function bindWorkerPage(dom, options = {}) {
     setText(dom.loginMessage, message || "");
   }
 
+  function markBusy(button, busy) {
+    if (!button || !button.classList || typeof button.classList.toggle !== "function") {
+      return;
+    }
+    button.classList.toggle("is-busy", busy === true);
+    if (typeof button.setAttribute !== "function") {
+      return;
+    }
+    if (busy) {
+      button.setAttribute("aria-busy", "true");
+    } else {
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  let busyGeneration = 0;
+
+  function beginBusy(label) {
+    const generation = ++busyGeneration;
+    if (dom.loading) {
+      dom.loading.hidden = !label;
+      setText(dom.loading, label || "");
+      if (typeof dom.loading.setAttribute === "function") {
+        if (label) {
+          dom.loading.setAttribute("aria-busy", "true");
+        } else {
+          dom.loading.removeAttribute("aria-busy");
+        }
+      }
+    }
+    return () => {
+      if (generation !== busyGeneration || !dom.loading) {
+        return;
+      }
+      dom.loading.hidden = true;
+      setText(dom.loading, "");
+      if (typeof dom.loading.removeAttribute === "function") {
+        dom.loading.removeAttribute("aria-busy");
+      }
+    };
+  }
+
+  function hold(button, work) {
+    const generation = button ? (button.busyGeneration || 0) + 1 : 0;
+    if (button) {
+      button.busyGeneration = generation;
+    }
+    markBusy(button, true);
+    const clear = () => {
+      if (!button || button.busyGeneration === generation) {
+        markBusy(button, false);
+      }
+    };
+    let result;
+    try {
+      result = work();
+    } catch (error) {
+      clear();
+      return Promise.reject(error);
+    }
+    return Promise.resolve(result).finally(clear);
+  }
+
   function expireSession(message) {
     options.storage.removeItem(SESSION_KEY);
     clearAuthenticatedState();
@@ -233,6 +296,8 @@ export function bindWorkerPage(dom, options = {}) {
   }
 
   async function openHome() {
+    const endBusy = beginBusy("棚卸し期間を確認しています。");
+    try {
     const token = homeToken + 1;
     homeToken = token;
     show("home");
@@ -257,6 +322,9 @@ export function bindWorkerPage(dom, options = {}) {
     homeCache = result.data;
     paintHome(result.data);
     scheduleSessionExpiry();
+    } finally {
+      endBusy();
+    }
   }
 
   function cancelPhoto() {
@@ -309,6 +377,8 @@ export function bindWorkerPage(dom, options = {}) {
     if (!dom.list || !run) {
       return;
     }
+    const endBusy = beginBusy("対象を読み込んでいます。");
+    try {
     show("list");
     setText(dom.listMessage, "対象を読み込んでいます。");
     const items = [];
@@ -327,6 +397,9 @@ export function bindWorkerPage(dom, options = {}) {
     targetItems = items;
     paintTargets();
     setText(dom.listMessage, notice || "");
+    } finally {
+      endBusy();
+    }
   }
 
   function paintTargets() {
@@ -368,7 +441,7 @@ export function bindWorkerPage(dom, options = {}) {
       const button = (options.createElement || document.createElement.bind(document))("button");
       button.type = "button";
       button.textContent = `${item.assetNo} ${item.name} ${item.categoryName || ""} ${item.locationName || ""} ${item.checked ? "確認済み" : "未確認"}`;
-      button.addEventListener("click", () => lookup({ assetNo: item.assetNo }));
+      button.addEventListener("click", () => hold(button, () => lookup({ assetNo: item.assetNo })));
       dom.listItems.appendChild(button);
     }
   }
@@ -401,9 +474,11 @@ export function bindWorkerPage(dom, options = {}) {
     listOrigin = dom.list && dom.list.hidden === false ? "list" : "scan";
     const requestGeneration = generation || (lookupGeneration += 1);
     const epoch = sessionEpoch;
+    const endBusy = beginBusy("備品を確認しています。");
     setText(statusLine(), "備品を確認しています。");
     if (dom.cameraButton) {
       dom.cameraButton.disabled = true;
+      markBusy(dom.cameraButton, true);
     }
     let result;
     try {
@@ -411,7 +486,9 @@ export function bindWorkerPage(dom, options = {}) {
     } finally {
       if (lookupStillCurrent(requestGeneration, epoch) && dom.cameraButton) {
         dom.cameraButton.disabled = false;
+        markBusy(dom.cameraButton, false);
       }
+      endBusy();
     }
     if (!lookupStillCurrent(requestGeneration, epoch)) {
       return;
@@ -596,9 +673,12 @@ export function bindWorkerPage(dom, options = {}) {
     const epoch = sessionEpoch;
     const view = confirmGeneration;
     const keptMessage = dom.confirmMessage ? dom.confirmMessage.textContent : "";
+    const busyButton = forceSame && dom.resendButton ? dom.resendButton : dom.saveButton;
     if (dom.saveButton) {
       dom.saveButton.disabled = true;
     }
+    markBusy(busyButton, true);
+    const endBusy = beginBusy("登録しています。");
     setText(dom.confirmMessage, "登録しています。");
     try {
       if (!rememberCheck(targetId, requestId, payload, "inflight")) {
@@ -654,6 +734,8 @@ export function bindWorkerPage(dom, options = {}) {
         setText(dom.confirmMessage, keptMessage || "処理を完了できませんでした。通信を確認して、もう一度登録を押してください。");
       }
     } finally {
+      markBusy(busyButton, false);
+      endBusy();
       if (sameAssetVisible(targetId, epoch, view) && dom.saveButton) {
         dom.saveButton.disabled = photoStatus === "loading" || photoStatus === "failed";
       }
@@ -713,6 +795,8 @@ export function bindWorkerPage(dom, options = {}) {
     }
     dom.pin.value = "";
     dom.loginButton.disabled = true;
+    markBusy(dom.loginButton, true);
+    const endBusy = beginBusy("ログインしています。");
     setText(dom.loginMessage, "ログインしています。");
     try {
       const result = await client().loginWorker(pin, workerName);
@@ -727,6 +811,8 @@ export function bindWorkerPage(dom, options = {}) {
       setText(dom.loginMessage, "処理を完了できませんでした。通信を確認して、もう一度ログインを押してください。");
     } finally {
       dom.loginButton.disabled = false;
+      markBusy(dom.loginButton, false);
+      endBusy();
     }
   });
   dom.logoutButton.addEventListener("click", async () => {
@@ -751,10 +837,10 @@ export function bindWorkerPage(dom, options = {}) {
     setText(dom.scanMessage, "");
   });
   if (dom.listButton) {
-    dom.listButton.addEventListener("click", () => showTargetList());
+    dom.listButton.addEventListener("click", () => hold(dom.listButton, () => showTargetList()));
   }
   if (dom.listBackButton) {
-    dom.listBackButton.addEventListener("click", () => openHome());
+    dom.listBackButton.addEventListener("click", () => hold(dom.listBackButton, () => openHome()));
   }
   for (const filter of [dom.listSearch, dom.listCategory, dom.listLocation, dom.listUnchecked]) {
     if (filter) {
@@ -762,7 +848,7 @@ export function bindWorkerPage(dom, options = {}) {
       filter.addEventListener("change", () => paintTargets());
     }
   }
-  dom.scanBackButton.addEventListener("click", () => openHome());
+  dom.scanBackButton.addEventListener("click", () => hold(dom.scanBackButton, () => openHome()));
   dom.cameraButton.addEventListener("click", async () => {
     stopCamera();
     if (dom.video) {
@@ -806,14 +892,14 @@ export function bindWorkerPage(dom, options = {}) {
     }
     await lookup({ qr: found.value }, generation);
   });
-  dom.assetNoButton.addEventListener("click", async () => {
+  dom.assetNoButton.addEventListener("click", () => hold(dom.assetNoButton, async () => {
     const assetNo = dom.assetNoInput.value.trim();
     if (!validateAssetNo(assetNo).ok) {
       setText(dom.scanMessage, "資産番号の形式を確認してください。");
       return;
     }
     await lookup({ assetNo });
-  });
+  }));
   if (dom.photoInput) {
     dom.photoInput.addEventListener("change", async () => {
       const file = dom.photoInput.files && dom.photoInput.files[0];
@@ -943,6 +1029,7 @@ if (typeof document !== "undefined" && document.getElementById("worker-pin")) {
     confirm: byId("confirm-view"),
     pin: byId("worker-pin"),
     workerName: byId("worker-name"),
+    loading: byId("loading"),
     loginButton: byId("login-button"),
     loginMessage: byId("login-message"),
     setupMessage: byId("setup-message"),

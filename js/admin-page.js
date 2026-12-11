@@ -538,6 +538,70 @@ export function bindAdminPage(dom, options) {
     }
     dom.loading.hidden = !label;
     setText(dom.loading, label || "");
+    if (typeof dom.loading.setAttribute === "function") {
+      if (label) {
+        dom.loading.setAttribute("aria-busy", "true");
+      } else {
+        dom.loading.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  function markBusy(button, busy) {
+    if (!button || !button.classList || typeof button.classList.toggle !== "function") {
+      return;
+    }
+    button.classList.toggle("is-busy", busy === true);
+    if (typeof button.setAttribute !== "function") {
+      return;
+    }
+    if (busy) {
+      button.setAttribute("aria-busy", "true");
+    } else {
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  let busyGeneration = 0;
+
+  function beginBusy(label) {
+    const generation = ++busyGeneration;
+    showStatus(label || "読み込んでいます。");
+    return () => {
+      if (generation === busyGeneration) {
+        showStatus("");
+      }
+    };
+  }
+
+  function press(button, work, label) {
+    if (button && (button.disabled || (button.classList && button.classList.contains("is-busy")))) {
+      return Promise.resolve(false);
+    }
+    const restoreDisabled = button ? button.disabled === true : false;
+    if (button) {
+      button.disabled = true;
+    }
+    markBusy(button, true);
+    const endBusy = beginBusy(label || "読み込んでいます。");
+    let result;
+    try {
+      result = work();
+    } catch (error) {
+      markBusy(button, false);
+      if (button) {
+        button.disabled = restoreDisabled;
+      }
+      endBusy();
+      return Promise.reject(error);
+    }
+    return Promise.resolve(result).finally(() => {
+      markBusy(button, false);
+      if (button) {
+        button.disabled = restoreDisabled;
+      }
+      endBusy();
+    });
   }
 
   function askConfirm(message) {
@@ -557,6 +621,7 @@ export function bindAdminPage(dom, options) {
     const statusText = label || "処理しています。";
     if (button) {
       button.disabled = true;
+      markBusy(button, true);
     }
     showStatus(statusText);
     if (messageNode) {
@@ -576,6 +641,7 @@ export function bindAdminPage(dom, options) {
     } finally {
       if (button) {
         button.disabled = false;
+        markBusy(button, false);
       }
       if (dom.loading && dom.loading.textContent === statusText) {
         showStatus("");
@@ -917,7 +983,7 @@ export function bindAdminPage(dom, options) {
       const button = createElement("button");
       button.type = "button";
       setText(button, "詳細");
-      button.addEventListener("click", () => go(`/assets/${item.assetId}`));
+      button.addEventListener("click", () => press(button, () => go(`/assets/${item.assetId}`), "資産を読み込んでいます。"));
       action.appendChild(button);
       const box = createElement("input");
       box.type = "checkbox";
@@ -1563,7 +1629,7 @@ export function bindAdminPage(dom, options) {
     button.textContent = label;
     button.addEventListener("click", () => {
       if (!statusLabel) {
-        return work();
+        return press(button, () => work(), "読み込んでいます。");
       }
       return guard(work, button, statusLabel, dom.inventoryMessage);
     });
@@ -1895,7 +1961,7 @@ export function bindAdminPage(dom, options) {
       const button = makeElement("button");
       button.type = "button";
       button.textContent = `${item.assetNo} ${item.name} ${item.checked ? item.latestCondition : "未確認"}`;
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", () => press(button, async () => {
         const token = viewToken;
         const runId = selectedRunId;
         const history = await callApi("inventory.history", { runId, assetId: item.assetId });
@@ -1903,14 +1969,14 @@ export function bindAdminPage(dom, options) {
           return;
         }
         replace(dom.inventoryHistory, ...(history.data && history.data.items ? history.data.items : []).map((entry) => textLine(`${entry.createdAt} ${entry.condition} ${entry.note || ""}`)));
-      });
+      }, "履歴を読み込んでいます。"));
       if (!canCorrect || !item.checked) {
         return [button];
       }
       const undo = makeElement("button");
       undo.type = "button";
       undo.textContent = "未確認に戻す";
-      undo.addEventListener("click", () => correctInventory(item.assetId, "uncheck", ""));
+      undo.addEventListener("click", () => press(undo, () => correctInventory(item.assetId, "uncheck", ""), "訂正しています。"));
       const select = makeElement("select");
       for (const [value, label] of [["A", "A：問題なし"], ["B", "B：整備必要"], ["C", "C：交換推奨"], ["D", "D：使用不可"], ["F", "F：廃棄予定"]]) {
         const option = makeElement("option");
@@ -1921,7 +1987,7 @@ export function bindAdminPage(dom, options) {
       const fix = makeElement("button");
       fix.type = "button";
       fix.textContent = "この状態に直す";
-      fix.addEventListener("click", () => correctInventory(item.assetId, "set", select.value));
+      fix.addEventListener("click", () => press(fix, () => correctInventory(item.assetId, "set", select.value), "訂正しています。"));
       return [button, undo, select, fix];
     });
   }
@@ -2005,7 +2071,7 @@ export function bindAdminPage(dom, options) {
       const kindLabel = { PHOTO: "写真", RECEIPT: "PDF", DISPOSAL_PROOF: "廃棄証明" };
       const lifeLabel = { ACTIVE: "有効", REPLACED: "外した写真", DELETED: "削除済み" };
       button.textContent = `${kindLabel[item.kind] || "添付"} ${item.originalName || ""} ${lifeLabel[item.lifecycle] || ""}`.trim();
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", () => press(button, async () => {
         const token = viewToken;
         const result = await callApi("attachment.read", { attachmentId: item.attachmentId });
         if (token !== viewToken) {
@@ -2031,7 +2097,7 @@ export function bindAdminPage(dom, options) {
         }
         const url = URL.createObjectURL(new Blob([bytes], { type: safeMime }));
         window.open(url, "_blank", "noopener");
-      });
+      }, "添付を開いています。"));
       return button;
     });
     replace(dom.attachmentList, ...(buttons.length ? buttons : [textLine("添付なし")]));
@@ -2259,6 +2325,8 @@ export function bindAdminPage(dom, options) {
   }
 
   async function openRoute(path) {
+    const endBusy = beginBusy("読み込んでいます。");
+    try {
     const route = parseRoute(path);
     setText(dom.notice, "");
     setText(dom.alert, "");
@@ -2295,6 +2363,9 @@ export function bindAdminPage(dom, options) {
       return;
     }
     await openDashboard();
+    } finally {
+      endBusy();
+    }
   }
 
   async function save() {
@@ -2404,6 +2475,7 @@ export function bindAdminPage(dom, options) {
     const password = dom.adminPassword.value;
     dom.adminPassword.value = "";
     dom.loginButton.disabled = true;
+    markBusy(dom.loginButton, true);
     showStatus("ログインしています。");
     setText(dom.loginMessage, "ログインしています。");
     let entered = false;
@@ -2424,6 +2496,7 @@ export function bindAdminPage(dom, options) {
       setText(dom.loginMessage, "処理を完了できませんでした。通信を確認して、もう一度ログインを押してください。");
     } finally {
       dom.loginButton.disabled = false;
+      markBusy(dom.loginButton, false);
       showStatus("");
     }
     if (entered) {
@@ -2450,14 +2523,14 @@ export function bindAdminPage(dom, options) {
     showLogin("ログアウトしました。");
   }, dom.logoutButton, "ログアウトしています。", dom.alert));
 
-  dom.navDashboard.addEventListener("click", () => go("/dashboard"));
-  dom.navAssets.addEventListener("click", () => go("/assets"));
-  dom.navNew.addEventListener("click", () => go("/assets/new"));
+  dom.navDashboard.addEventListener("click", () => press(dom.navDashboard, () => go("/dashboard")));
+  dom.navAssets.addEventListener("click", () => press(dom.navAssets, () => go("/assets")));
+  dom.navNew.addEventListener("click", () => press(dom.navNew, () => go("/assets/new")));
     if (dom.navSettings) {
-      dom.navSettings.addEventListener("click", () => go("/settings"));
+      dom.navSettings.addEventListener("click", () => press(dom.navSettings, () => go("/settings")));
     }
     if (dom.navMasters) {
-      dom.navMasters.addEventListener("click", () => go("/masters"));
+      dom.navMasters.addEventListener("click", () => press(dom.navMasters, () => go("/masters")));
     }
     if (dom.bulkApplyButton) {
       dom.bulkApplyButton.addEventListener("click", () => guard(() => applyBulkEdit(), dom.bulkApplyButton, "選択した資産を変更しています。", dom.listMessage));
@@ -2466,10 +2539,10 @@ export function bindAdminPage(dom, options) {
       dom.masterCreateButton.addEventListener("click", () => guard(() => createMaster(), dom.masterCreateButton, "追加しています。", dom.masterMessage));
     }
   if (dom.navInventory) {
-    dom.navInventory.addEventListener("click", () => go("/inventory"));
+    dom.navInventory.addEventListener("click", () => press(dom.navInventory, () => go("/inventory")));
   }
   if (dom.navDisposal) {
-    dom.navDisposal.addEventListener("click", () => go("/disposal"));
+    dom.navDisposal.addEventListener("click", () => press(dom.navDisposal, () => go("/disposal")));
   }
   if (dom.clearSelectionButton) {
     dom.clearSelectionButton.addEventListener("click", () => {
@@ -2478,11 +2551,11 @@ export function bindAdminPage(dom, options) {
       if (dom.selectionCount) {
         setText(dom.selectionCount, "0件選択");
       }
-      return openList();
+      return press(dom.clearSelectionButton, () => openList(), "一覧を読み込んでいます。");
     });
   }
   if (dom.printSelectedButton) {
-    dom.printSelectedButton.addEventListener("click", () => openBulkPrint());
+    dom.printSelectedButton.addEventListener("click", () => press(dom.printSelectedButton, () => openBulkPrint(), "選択したQRを集めています。"));
   }
   if (dom.printSearchButton) {
     dom.printSearchButton.addEventListener("click", () => guard(() => openSearchPrint(), dom.printSearchButton, "検索結果のQRを集めています。", dom.listMessage));
@@ -2647,7 +2720,7 @@ export function bindAdminPage(dom, options) {
         return;
       }
       screenCache.inventory.delete(selectedRunId);
-      return openInventory(selectedRunId);
+      return press(dom.inventoryRetry, () => openInventory(selectedRunId), "期間を読み込んでいます。");
     });
   }
   if (dom.forgotButton) {
@@ -2771,28 +2844,34 @@ export function bindAdminPage(dom, options) {
       return;
     }
     dom.searchButton.disabled = true;
+    markBusy(dom.searchButton, true);
     showStatus("一覧を読み込んでいます。");
     try {
       listState = searchFilters(readFilters());
       await openList();
     } finally {
       dom.searchButton.disabled = false;
+      markBusy(dom.searchButton, false);
       showStatus("");
     }
   });
   dom.pagePrev.addEventListener("click", async () => {
-    if (listState.page <= 1) {
+    if (listState.page <= 1 || dom.pagePrev.disabled) {
       return;
     }
     listState = { ...listState, page: listState.page - 1 };
-    await openList();
+    await press(dom.pagePrev, () => openList(), "一覧を読み込んでいます。");
+    dom.pagePrev.disabled = listState.page <= 1;
+    dom.pageNext.disabled = listState.page * PAGE_SIZE >= listTotal;
   });
   dom.pageNext.addEventListener("click", async () => {
-    if (listState.page * PAGE_SIZE >= listTotal) {
+    if (listState.page * PAGE_SIZE >= listTotal || dom.pageNext.disabled) {
       return;
     }
     listState = { ...listState, page: listState.page + 1 };
-    await openList();
+    await press(dom.pageNext, () => openList(), "一覧を読み込んでいます。");
+    dom.pagePrev.disabled = listState.page <= 1;
+    dom.pageNext.disabled = listState.page * PAGE_SIZE >= listTotal;
   });
   dom.filters.categoryId.addEventListener("change", () => refreshFilterMasters());
   dom.category.addEventListener("change", () => {
@@ -2821,7 +2900,7 @@ export function bindAdminPage(dom, options) {
     screenCache.details.delete(asset.assetId);
     await openEdit(asset.assetId);
   }, dom.reloadButton, "資産を読み込んでいます。", dom.formResult));
-  dom.openQrButton.addEventListener("click", () => go(`/assets/${asset.assetId}/print`));
+  dom.openQrButton.addEventListener("click", () => press(dom.openQrButton, () => go(`/assets/${asset.assetId}/print`), "QRを準備しています。"));
   dom.printButton.addEventListener("click", () => {
     if (options.print) {
       options.print();
@@ -2829,7 +2908,7 @@ export function bindAdminPage(dom, options) {
     }
     window.print();
   });
-  dom.backDetailButton.addEventListener("click", () => go(`/assets/${printAssetId}`));
+  dom.backDetailButton.addEventListener("click", () => press(dom.backDetailButton, () => go(`/assets/${printAssetId}`), "資産を読み込んでいます。"));
 
   if (options.documentTarget) {
     options.documentTarget.addEventListener("visibilitychange", () => {

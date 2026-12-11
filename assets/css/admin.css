@@ -53,6 +53,37 @@ button:disabled {
   cursor: wait;
 }
 
+button.is-busy::after,
+#loading::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.45rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.15em;
+  animation: busy-spin 0.7s linear infinite;
+}
+
+button.is-busy::after {
+  margin-right: 0;
+  margin-left: 0.45rem;
+}
+
+@keyframes busy-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.is-busy::after,
+  #loading::before {
+    animation: none;
+    border-right-color: currentColor;
+  }
+}
+
 input,
 select,
 textarea {
@@ -301,11 +332,20 @@ button.danger {
 }
 
 #loading {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
   margin: 0;
   padding: 0.35rem 0.7rem;
   background: #fff8e8;
   border: 1px solid #e6d7a2;
   border-radius: 0.4rem;
+}
+
+#loading[hidden] {
+  display: none;
 }
 
 #notice { color: var(--ok); }

@@ -52,6 +52,54 @@ button[aria-pressed="true"] {
 
 button:disabled {
   opacity: 0.6;
+  cursor: wait;
+}
+
+#loading {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0.45rem 0.7rem;
+  background: #fff8e8;
+  border-bottom: 1px solid #e6d7a2;
+}
+
+#loading[hidden] {
+  display: none;
+}
+
+#loading::before,
+button.is-busy::after {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.45rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.12em;
+  animation: busy-spin 0.7s linear infinite;
+}
+
+button.is-busy::after {
+  margin-right: 0;
+  margin-left: 0.45rem;
+}
+
+@keyframes busy-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #loading::before,
+  button.is-busy::after {
+    animation: none;
+    border-right-color: currentColor;
+  }
 }
 
 dl {
