@@ -254,6 +254,32 @@ export function searchFilters(filters) {
   return { ...filters, page: 1 };
 }
 
+export function printableAssets(pages) {
+  if (!Array.isArray(pages)) {
+    return { ok: false, reason: "missing" };
+  }
+  const items = [];
+  const seen = new Set();
+  let skipped = 0;
+  for (const page of pages) {
+    if (!page || !Array.isArray(page.items)) {
+      return { ok: false, reason: "invalid" };
+    }
+    for (const item of page.items) {
+      if (!item || !validateUuid(item.assetId).ok || typeof item.assetNo !== "string" || item.assetNo === "" || typeof item.name !== "string" || item.name === "") {
+        skipped += 1;
+        continue;
+      }
+      if (seen.has(item.assetId)) {
+        continue;
+      }
+      seen.add(item.assetId);
+      items.push({ assetId: item.assetId, assetNo: item.assetNo, name: item.name });
+    }
+  }
+  return { ok: true, items, skipped };
+}
+
 export function summarizeAssets(pages) {
   if (!Array.isArray(pages) || pages.length === 0) {
     return { ok: false, reason: "missing" };

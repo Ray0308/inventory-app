@@ -18,6 +18,7 @@ import {
   itemTypeChoices,
   loadAssetSummary,
   locationChoices,
+  printableAssets,
   locationNeedsDetail,
   masterLabel,
   masterName,
@@ -103,6 +104,7 @@ export function collectAdminDom(document) {
     },
     selectionCount: byId("selection-count"),
     printSelectedButton: byId("print-selected-button"),
+    printSearchButton: byId("print-search-button"),
     clearSelectionButton: byId("clear-selection-button"),
     printSheet: byId("print-sheet"),
     attachmentPanel: byId("attachment-panel"),
@@ -2035,28 +2037,9 @@ export function bindAdminPage(dom, options) {
     replace(dom.attachmentList, ...(buttons.length ? buttons : [textLine("添付なし")]));
   }
 
-  async function openBulkPrint() {
-    const payloads = qrPayloads([...selectedAssets]);
-    if (!dom.printSheet || payloads.length === 0) {
-      setText(dom.notice, "印刷する資産を選択してください。");
-      return;
-    }
-    const token = beginView();
-    showOnly("print");
-    setText(dom.pageTitle, `QRラベル ${payloads.length}件`);
+  function paintQrLabels(records) {
     replace(dom.printSheet);
-    const records = await Promise.all(payloads.map(async (payload) => {
-      const assetId = payload.slice("INV1:".length);
-      const known = knownAssets.get(assetId);
-      if (known && known.assetNo && known.name) {
-        return known;
-      }
-      const result = await callApi("asset.detail", { assetId });
-      return result.outcome === "success" && result.data ? result.data.asset : null;
-    }));
-    if (!viewCurrent(token)) {
-      return;
-    }
+    let drawn = 0;
     for (const record of records) {
       if (!record) {
         continue;
@@ -2080,8 +2063,87 @@ export function bindAdminPage(dom, options) {
       label.appendChild(canvas);
       label.appendChild(number);
       label.appendChild(name);
-      dom.printSheet.appendChild(label);
+      drawn += 1;
     }
+    return drawn;
+  }
+
+  function showQrLabels(records, skipped) {
+    const drawn = paintQrLabels(records);
+    showOnly("print");
+    setText(dom.pageTitle, `QRラベル ${drawn}件`);
+    const omitted = skipped > 0 ? `${skipped}件は番号か名前が無いため出していません。` : "";
+    setText(dom.printMessage, drawn > 0
+      ? `${drawn}件のQRを用意しました。印刷を押すと、この画面のラベルだけが出ます。${omitted}`
+      : "印刷できるQRがありません。");
+  }
+
+  async function openBulkPrint() {
+    const payloads = qrPayloads([...selectedAssets]);
+    if (!dom.printSheet || payloads.length === 0) {
+      setText(dom.notice, "印刷する資産を選択してください。");
+      return;
+    }
+    const token = beginView();
+    const records = await Promise.all(payloads.map(async (payload) => {
+      const assetId = payload.slice("INV1:".length);
+      const known = knownAssets.get(assetId);
+      if (known && known.assetNo && known.name) {
+        return known;
+      }
+      const result = await callApi("asset.detail", { assetId });
+      return result.outcome === "success" && result.data ? result.data.asset : null;
+    }));
+    if (!viewCurrent(token)) {
+      return;
+    }
+    showQrLabels(records, 0);
+  }
+
+  async function openSearchPrint() {
+    const token = beginView();
+    const firstBuilt = buildListPayload({ ...listState, page: 1 });
+    if (!firstBuilt.ok) {
+      setText(dom.listMessage, firstBuilt.message);
+      return;
+    }
+    const first = await callApi("asset.list", firstBuilt.payload);
+    if (!viewCurrent(token)) {
+      return;
+    }
+    if (first.outcome !== "success" || !first.data || !Number.isInteger(first.data.total) || !Number.isInteger(first.data.pageSize) || first.data.pageSize < 1) {
+      setText(dom.listMessage, LIST_FAILED);
+      return;
+    }
+    const pageCount = first.data.total === 0 ? 1 : Math.ceil(first.data.total / first.data.pageSize);
+    const pages = [first.data];
+    const rest = await Promise.all(Array.from({ length: Math.max(0, pageCount - 1) }, async (_, index) => {
+      const built = buildListPayload({ ...listState, page: index + 2 });
+      if (!built.ok) {
+        return null;
+      }
+      return callApi("asset.list", built.payload);
+    }));
+    if (!viewCurrent(token)) {
+      return;
+    }
+    for (const next of rest) {
+      if (!next || next.outcome !== "success" || !next.data) {
+        setText(dom.listMessage, LIST_FAILED);
+        return;
+      }
+      pages.push(next.data);
+    }
+    const printable = printableAssets(pages);
+    if (!printable.ok) {
+      setText(dom.listMessage, LIST_FAILED);
+      return;
+    }
+    if (printable.items.length === 0) {
+      setText(dom.listMessage, "印刷する資産がありません。");
+      return;
+    }
+    showQrLabels(printable.items, printable.skipped);
   }
 
   async function openDisposal() {
@@ -2421,6 +2483,9 @@ export function bindAdminPage(dom, options) {
   }
   if (dom.printSelectedButton) {
     dom.printSelectedButton.addEventListener("click", () => openBulkPrint());
+  }
+  if (dom.printSearchButton) {
+    dom.printSearchButton.addEventListener("click", () => guard(() => openSearchPrint(), dom.printSearchButton, "検索結果のQRを集めています。", dom.listMessage));
   }
   async function sendAssetCorrection(action, payload, successText) {
     const started = beginTracked(action, payload, payload.assetId);
