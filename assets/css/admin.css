@@ -292,6 +292,85 @@ dl {
   overflow-wrap: anywhere;
 }
 
+.asset-overview {
+  grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+  align-items: stretch;
+  margin-bottom: 1rem;
+}
+
+.asset-photo-card {
+  display: grid;
+  place-items: center;
+  min-height: 12rem;
+  margin: 0;
+  overflow: hidden;
+  background: #eef1f4;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.asset-photo-card img {
+  width: 100%;
+  height: 100%;
+  max-height: 18rem;
+  object-fit: contain;
+  background: #fff;
+}
+
+.asset-photo-card figcaption {
+  padding: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.asset-overview-body {
+  min-width: 0;
+}
+
+.overview-status {
+  display: inline-block;
+  margin: 0 0 0.4rem;
+  padding: 0.2rem 0.55rem;
+  color: #fff;
+  background: var(--primary);
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.asset-overview h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.6rem;
+  overflow-wrap: anywhere;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.6rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.overview-grid div {
+  padding: 0.65rem;
+  background: #f7f9fb;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+}
+
+.overview-grid dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.overview-grid dd {
+  margin: 0.2rem 0 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 .table-wrap {
   max-width: 100%;
   overflow-x: auto;
@@ -422,6 +501,10 @@ summary {
   }
 
   .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .asset-overview {
     grid-template-columns: minmax(0, 1fr);
   }
 

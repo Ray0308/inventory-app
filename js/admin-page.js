@@ -220,6 +220,17 @@ export function collectAdminDom(document) {
     openQrButton: byId("open-qr-button"),
     clearPhotoButton: byId("clear-photo-button"),
     voidAssetButton: byId("void-asset-button"),
+    assetOverview: byId("asset-overview"),
+    overviewPhoto: byId("overview-photo"),
+    overviewPhotoStatus: byId("overview-photo-status"),
+    overviewStatus: byId("overview-status"),
+    overviewTitle: byId("overview-title"),
+    overviewAssetNo: byId("overview-asset-no"),
+    overviewCondition: byId("overview-condition"),
+    overviewLocation: byId("overview-location"),
+    overviewCategory: byId("overview-category"),
+    overviewAcquisition: byId("overview-acquisition"),
+    overviewAttachments: byId("overview-attachments"),
     qrCanvas: byId("qr-canvas"),
     printAssetNo: byId("print-asset-no"),
     printAssetName: byId("print-asset-name"),
@@ -261,6 +272,7 @@ export function bindAdminPage(dom, options) {
   let disposalAsset = null;
   let disposalInputOwner = "";
   let attachmentOwner = "";
+  let overviewPhotoRequest = 0;
   let inventoryLists = null;
   let progressTimer = null;
   let listState = blankFilters();
@@ -1090,6 +1102,81 @@ export function bindAdminPage(dom, options) {
     dom.url.dataset.safeHref = view.kind === "link" ? view.href : "";
   }
 
+  function acquisitionSummary(record) {
+    const label = ACQUISITION_LABELS[record.acquisitionType] || record.acquisitionType || "未設定";
+    const date = record.acquisitionDate || record.acquisitionMonth || "時期不明";
+    return `${label} / ${date}`;
+  }
+
+  function attachmentSummary(items) {
+    const active = items.filter((item) => item.lifecycle === "ACTIVE");
+    const photos = active.filter((item) => item.kind === "PHOTO").length;
+    const pdfs = active.filter((item) => item.kind !== "PHOTO").length;
+    return `写真 ${photos}件 / 書類 ${pdfs}件`;
+  }
+
+  function resetOverviewPhoto(message) {
+    overviewPhotoRequest += 1;
+    if (dom.overviewPhoto) {
+      dom.overviewPhoto.removeAttribute("src");
+      dom.overviewPhoto.hidden = true;
+    }
+    setText(dom.overviewPhotoStatus, message || "写真なし");
+  }
+
+  async function loadOverviewPhoto(item, assetId) {
+    if (!item || !dom.overviewPhoto) {
+      resetOverviewPhoto("写真なし");
+      return;
+    }
+    const request = overviewPhotoRequest + 1;
+    overviewPhotoRequest = request;
+    setText(dom.overviewPhotoStatus, "写真を読み込んでいます。");
+    dom.overviewPhoto.hidden = true;
+    const token = viewToken;
+    const result = await callApi("attachment.read", { attachmentId: item.attachmentId });
+    if (request !== overviewPhotoRequest || token !== viewToken || !asset || asset.assetId !== assetId) {
+      return;
+    }
+    if (result.outcome !== "success" || !result.data || result.data.mimeType !== ATTACHMENT_MIME.PHOTO) {
+      resetOverviewPhoto("写真を表示できません。添付一覧から開き直してください。");
+      return;
+    }
+    dom.overviewPhoto.src = `data:${ATTACHMENT_MIME.PHOTO};base64,${result.data.contentBase64}`;
+    dom.overviewPhoto.hidden = false;
+    setText(dom.overviewPhotoStatus, "登録済み写真");
+  }
+
+  function renderAssetOverview(record, attachments) {
+    if (!dom.assetOverview) {
+      return;
+    }
+    if (!record) {
+      dom.assetOverview.hidden = true;
+      resetOverviewPhoto("写真なし");
+      return;
+    }
+    dom.assetOverview.hidden = false;
+    setText(dom.overviewStatus, LIFECYCLE_LABELS[record.lifecycle] || record.lifecycle);
+    setText(dom.overviewTitle, record.name || "名称未設定");
+    setText(dom.overviewAssetNo, record.assetNo);
+    setText(dom.overviewCondition, CONDITION_LABELS[record.condition] || record.condition || "未設定");
+    const location = masterName(masters.locations, "locationId", record.locationId) || record.locationId || "未設定";
+    setText(dom.overviewLocation, record.locationDetail ? `${location} / ${record.locationDetail}` : location);
+    const category = masterName(masters.categories, "categoryId", record.categoryId) || record.categoryId || "未設定";
+    const itemType = masterName(masters.itemTypes, "itemTypeId", record.itemTypeId) || record.itemTypeId || "";
+    setText(dom.overviewCategory, itemType ? `${category} / ${itemType}` : category);
+    setText(dom.overviewAcquisition, acquisitionSummary(record));
+    setText(dom.overviewAttachments, attachmentSummary(attachments));
+    const activePhoto = attachments.find((item) => item.kind === "PHOTO" && item.lifecycle === "ACTIVE"
+      && (!record.photoAttachmentId || item.attachmentId === record.photoAttachmentId));
+    if (activePhoto) {
+      loadOverviewPhoto(activePhoto, record.assetId);
+    } else {
+      resetOverviewPhoto("写真なし");
+    }
+  }
+
   function clearFileInput(input) {
     if (!input) {
       return;
@@ -1119,6 +1206,7 @@ export function bindAdminPage(dom, options) {
       dom.photoPreview.removeAttribute("src");
       dom.photoPreview.hidden = true;
     }
+    renderAssetOverview(null, []);
     attachmentOwner = "";
     setText(dom.readonlyAssetNo, "");
     setText(dom.readonlyAssetId, "");
@@ -1156,6 +1244,7 @@ export function bindAdminPage(dom, options) {
     dom.date.disabled = false;
     dom.month.disabled = false;
     dom.readonlyBlock.hidden = true;
+    renderAssetOverview(null, []);
     dom.openQrButton.hidden = true;
     if (dom.quantityWrap) {
       dom.quantityWrap.hidden = false;
@@ -1239,6 +1328,7 @@ export function bindAdminPage(dom, options) {
       dom.attachmentPanel.hidden = false;
       renderAttachments(data.attachments || []);
     }
+    renderAssetOverview(data.asset, data.attachments || []);
     if (data.asset.lifecycle === "DISPOSED") {
       dom.saveButton.disabled = true;
       setText(dom.formResult, "廃棄済みの資産は編集できません。");

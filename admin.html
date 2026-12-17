@@ -142,6 +142,24 @@
         </div>
       </section>
       <section id="view-form" class="view" hidden>
+        <section id="asset-overview" class="asset-overview panel" hidden>
+          <figure class="asset-photo-card">
+            <img id="overview-photo" alt="登録済み資産写真" hidden>
+            <figcaption id="overview-photo-status">写真なし</figcaption>
+          </figure>
+          <div class="asset-overview-body">
+            <p id="overview-status" class="overview-status"></p>
+            <h2 id="overview-title"></h2>
+            <dl class="overview-grid">
+              <div><dt>資産番号</dt><dd id="overview-asset-no"></dd></div>
+              <div><dt>状態</dt><dd id="overview-condition"></dd></div>
+              <div><dt>保管場所</dt><dd id="overview-location"></dd></div>
+              <div><dt>カテゴリ</dt><dd id="overview-category"></dd></div>
+              <div><dt>入手</dt><dd id="overview-acquisition"></dd></div>
+              <div><dt>添付</dt><dd id="overview-attachments"></dd></div>
+            </dl>
+          </div>
+        </section>
         <dl id="readonly-block" class="readonly" hidden>
           <div><dt>資産番号</dt><dd id="readonly-asset-no"></dd></div>
           <div><dt>内部資産ID</dt><dd id="readonly-asset-id"></dd></div>
