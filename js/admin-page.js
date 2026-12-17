@@ -9,14 +9,12 @@ import {
   LIST_EMPTY,
   LIST_FAILED,
   PAGE_SIZE,
-  SUMMARY_UNAVAILABLE,
   buildListPayload,
   categoryChoices,
   displayUrl,
   filterItemTypes,
   formatTimestamp,
   itemTypeChoices,
-  loadAssetSummary,
   locationChoices,
   printableAssets,
   locationNeedsDetail,
@@ -846,13 +844,30 @@ export function bindAdminPage(dom, options) {
       }
     }
     setText(dom.stats.registered, summary.registered);
-    setText(dom.stats.active, summary.active);
+    setText(dom.stats.active, summary.active ?? "—");
     if (dom.stats.disposed) {
-      setText(dom.stats.disposed, summary.disposed);
+      setText(dom.stats.disposed, summary.disposed ?? "—");
     }
     for (const key of ["A", "B", "C", "D", "F"]) {
-      setText(dom.stats[key], summary.conditions[key]);
+      setText(dom.stats[key], summary.conditions[key] ?? "—");
     }
+  }
+
+  function dashboardSummaryFromList(result) {
+    if (result.outcome !== "success" || !result.data || typeof result.data.total !== "number") {
+      return {
+        registered: "",
+        active: "—",
+        disposed: "—",
+        conditions: { A: "—", B: "—", C: "—", D: "—", F: "—" },
+      };
+    }
+    return {
+      registered: result.data.total,
+      active: "一覧",
+      disposed: "一覧",
+      conditions: { A: "一覧", B: "一覧", C: "一覧", D: "一覧", F: "一覧" },
+    };
   }
 
   async function openDashboard() {
@@ -864,20 +879,14 @@ export function bindAdminPage(dom, options) {
       return;
     }
     setText(dom.dashboardNote, "読み込んでいます。");
-    const [summary, progress] = await Promise.all([
-      loadAssetSummary((page) => callApi("asset.list", { page, pageSize: PAGE_SIZE })),
+    const [count, progress] = await Promise.all([
+      callApi("asset.list", { page: 1, pageSize: 1 }),
       callApi("inventory.progress", {}),
     ]);
     if (!viewCurrent(token)) {
       return;
     }
-    if (!summary.ok) {
-      setText(dom.dashboardNote, SUMMARY_UNAVAILABLE);
-      for (const node of Object.values(dom.stats)) {
-        setText(node, "");
-      }
-      return;
-    }
+    const summary = dashboardSummaryFromList(count);
     const progressAt = progress.outcome === "success" ? new Date(clock()).toISOString() : "";
     screenCache.dashboard = { summary, progress, progressAt };
     paintDashboard(summary, progress, progressAt);
