@@ -854,9 +854,19 @@ export function bindAdminPage(dom, options) {
   }
 
   function dashboardSummaryFromList(result) {
+    const blank = {
+      registered: "",
+      active: "—",
+      disposed: "—",
+      conditions: { A: "—", B: "—", C: "—", D: "—", F: "—" },
+    };
     if (result.outcome !== "success" || !result.data || typeof result.data.total !== "number") {
+      return blank;
+    }
+    const summary = result.data.summary;
+    if (!summary || !summary.conditions) {
       return {
-        registered: "",
+        registered: result.data.total,
         active: "—",
         disposed: "—",
         conditions: { A: "—", B: "—", C: "—", D: "—", F: "—" },
@@ -864,9 +874,15 @@ export function bindAdminPage(dom, options) {
     }
     return {
       registered: result.data.total,
-      active: "一覧",
-      disposed: "一覧",
-      conditions: { A: "一覧", B: "一覧", C: "一覧", D: "一覧", F: "一覧" },
+      active: summary.active,
+      disposed: summary.disposed,
+      conditions: {
+        A: summary.conditions.A,
+        B: summary.conditions.B,
+        C: summary.conditions.C,
+        D: summary.conditions.D,
+        F: summary.conditions.F,
+      },
     };
   }
 
@@ -2297,17 +2313,16 @@ export function bindAdminPage(dom, options) {
     }
     const pageCount = first.data.total === 0 ? 1 : Math.ceil(first.data.total / first.data.pageSize);
     const pages = [first.data];
-    const rest = await Promise.all(Array.from({ length: Math.max(0, pageCount - 1) }, async (_, index) => {
+    for (let index = 0; index < pageCount - 1; index += 1) {
+      if (!viewCurrent(token)) {
+        return;
+      }
       const built = buildListPayload({ ...listState, page: index + 2 });
       if (!built.ok) {
-        return null;
+        setText(dom.listMessage, LIST_FAILED);
+        return;
       }
-      return callApi("asset.list", built.payload);
-    }));
-    if (!viewCurrent(token)) {
-      return;
-    }
-    for (const next of rest) {
+      const next = await callApi("asset.list", built.payload);
       if (!next || next.outcome !== "success" || !next.data) {
         setText(dom.listMessage, LIST_FAILED);
         return;

@@ -1,5 +1,25 @@
 import { validateQrPayload } from "./validate.js";
 
+export const SCAN_MAX_EDGE = 640;
+const SCAN_INTERVAL_MS = 120;
+
+export function scanFrameSize(width, height, maxEdge = SCAN_MAX_EDGE) {
+  const safeWidth = Math.max(0, Math.round(Number(width) || 0));
+  const safeHeight = Math.max(0, Math.round(Number(height) || 0));
+  if (safeWidth < 1 || safeHeight < 1) {
+    return { width: 0, height: 0 };
+  }
+  const edge = Math.max(safeWidth, safeHeight);
+  if (edge <= maxEdge) {
+    return { width: safeWidth, height: safeHeight };
+  }
+  const scale = maxEdge / edge;
+  return {
+    width: Math.max(1, Math.round(safeWidth * scale)),
+    height: Math.max(1, Math.round(safeHeight * scale)),
+  };
+}
+
 export function scanImageData(jsQR, imageData) {
   if (typeof jsQR !== "function" || !imageData || !imageData.data) {
     return { ok: false, code: "UNAVAILABLE" };
@@ -41,20 +61,31 @@ export function createCameraReader({ video, canvas, jsQR, mediaDevices, onPayloa
     if (typeof video.play === "function") {
       await video.play();
     }
-    const tick = () => {
+    let lastScanAt = 0;
+    const tick = (timestamp) => {
       if (stopped) {
         return;
       }
+      const now = typeof timestamp === "number" ? timestamp : Date.now();
       const width = video.videoWidth || 0;
       const height = video.videoHeight || 0;
-      if (width > 0 && height > 0 && canvas.getContext) {
-        canvas.width = width;
-        canvas.height = height;
+      const size = scanFrameSize(width, height);
+      if (size.width > 0 && size.height > 0 && canvas.getContext && now - lastScanAt >= SCAN_INTERVAL_MS) {
+        lastScanAt = now;
+        if (canvas.width !== size.width) {
+          canvas.width = size.width;
+        }
+        if (canvas.height !== size.height) {
+          canvas.height = size.height;
+        }
         const context = canvas.getContext("2d", { willReadFrequently: true });
-        context.drawImage(video, 0, 0, width, height);
-        const found = scanImageData(jsQR, context.getImageData(0, 0, width, height));
-        if (found.ok) {
-          onPayload(found.value);
+        if (context) {
+          context.drawImage(video, 0, 0, size.width, size.height);
+          const found = scanImageData(jsQR, context.getImageData(0, 0, size.width, size.height));
+          if (found.ok) {
+            onPayload(found.value);
+            return;
+          }
         }
       }
       frame = scheduleFrame(tick);

@@ -12,7 +12,7 @@ import {
 } from "./pending-ops.js";
 import { resolveConfiguredEndpoint } from "./endpoint-config.js";
 import { validateAssetNo } from "./validate.js";
-import { createCameraReader, scanImageData } from "./qr-scan.js";
+import { createCameraReader, scanFrameSize, scanImageData } from "./qr-scan.js";
 
 const CONDITIONS = [
   ["A", "A：問題なし"],
@@ -783,11 +783,12 @@ export function bindWorkerPage(dom, options = {}) {
     if (!file || !options.decodeFile) {
       const bitmap = await createImageBitmap(file);
       const canvas = dom.canvas;
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
+      const size = scanFrameSize(bitmap.width, bitmap.height);
+      canvas.width = size.width;
+      canvas.height = size.height;
       const context = canvas.getContext("2d");
-      context.drawImage(bitmap, 0, 0);
-      return scanImageData(options.jsQR || globalThis.jsQR, context.getImageData(0, 0, bitmap.width, bitmap.height));
+      context.drawImage(bitmap, 0, 0, size.width, size.height);
+      return scanImageData(options.jsQR || globalThis.jsQR, context.getImageData(0, 0, size.width, size.height));
     }
     return options.decodeFile(file);
   }
