@@ -21,6 +21,7 @@ const CONDITIONS = [
   ["D", "D：故障・使用不可"],
   ["F", "F：廃棄予定"],
 ];
+const TARGET_PAGE_SIZE = 20;
 
 export function bindWorkerPage(dom, options = {}) {
   const clock = options.clock || (() => Date.now());
@@ -31,6 +32,8 @@ export function bindWorkerPage(dom, options = {}) {
   let asset = null;
   let listOrigin = "scan";
   let targetItems = [];
+  let targetPage = 1;
+  let targetTotal = 0;
   let condition = "";
   let pending = null;
   let camera = null;
@@ -131,6 +134,9 @@ export function bindWorkerPage(dom, options = {}) {
     run = null;
     inPeriod = false;
     asset = null;
+    targetItems = [];
+    targetPage = 1;
+    targetTotal = 0;
     condition = "";
     pending = null;
     checkResults.clear();
@@ -373,7 +379,7 @@ export function bindWorkerPage(dom, options = {}) {
     return dom.scanMessage;
   }
 
-  async function showTargetList(notice) {
+  async function showTargetList(notice, page = targetPage || 1) {
     if (!dom.list || !run) {
       return;
     }
@@ -381,20 +387,20 @@ export function bindWorkerPage(dom, options = {}) {
     try {
     show("list");
     setText(dom.listMessage, "対象を読み込んでいます。");
-    const items = [];
-    let page = 1;
-    let total = 0;
-    do {
-      const result = await callApi("inventory.targets", { runId: run.runId, view: "all", page, pageSize: 100 });
-      if (result.outcome !== "success" || !result.data) {
-        setText(dom.listMessage, outcomeMessage(result) || "対象一覧を取得できません。");
-        return;
-      }
-      items.push(...(result.data.items || []));
-      total = result.data.total || items.length;
-      page += 1;
-    } while (items.length < total && page <= 10);
-    targetItems = items;
+    targetPage = Math.max(1, page);
+    const result = await callApi("inventory.targets", {
+      runId: run.runId,
+      view: "unchecked",
+      page: targetPage,
+      pageSize: TARGET_PAGE_SIZE,
+    });
+    if (result.outcome !== "success" || !result.data) {
+      setText(dom.listMessage, outcomeMessage(result) || "対象一覧を取得できません。");
+      return;
+    }
+    targetItems = result.data.items || [];
+    targetPage = result.data.page || targetPage;
+    targetTotal = result.data.total || targetItems.length;
     paintTargets();
     setText(dom.listMessage, notice || "");
     } finally {
@@ -406,19 +412,26 @@ export function bindWorkerPage(dom, options = {}) {
     if (!dom.listItems) {
       return;
     }
-    const active = targetItems.filter((item) => !item.excluded);
-    const checkedCount = active.filter((item) => item.checked).length;
-    setText(dom.listProgress, `対象 ${active.length}　確認済み ${checkedCount}　未確認 ${active.length - checkedCount}`);
+    const active = targetItems.filter((item) => !item.excluded && !item.checked);
+    const first = targetTotal === 0 ? 0 : (targetPage - 1) * TARGET_PAGE_SIZE + 1;
+    const last = Math.min(targetTotal, first + active.length - 1);
+    setText(dom.listProgress, `未確認 ${targetTotal}　表示 ${first}-${last}`);
+    if (dom.listPageLabel) {
+      const pages = Math.max(1, Math.ceil(targetTotal / TARGET_PAGE_SIZE));
+      setText(dom.listPageLabel, `${targetPage}/${pages}`);
+    }
+    if (dom.listPrevButton) {
+      dom.listPrevButton.disabled = targetPage <= 1;
+    }
+    if (dom.listNextButton) {
+      dom.listNextButton.disabled = targetPage * TARGET_PAGE_SIZE >= targetTotal;
+    }
     fillFilter(dom.listCategory, active.map((item) => item.categoryName || ""));
     fillFilter(dom.listLocation, active.map((item) => item.locationName || ""));
     const query = (dom.listSearch && dom.listSearch.value || "").trim();
     const category = dom.listCategory ? dom.listCategory.value : "";
     const location = dom.listLocation ? dom.listLocation.value : "";
-    const uncheckedOnly = dom.listUnchecked && dom.listUnchecked.checked;
     const shown = active.filter((item) => {
-      if (uncheckedOnly && item.checked) {
-        return false;
-      }
       if (category && item.categoryName !== category) {
         return false;
       }
@@ -433,14 +446,14 @@ export function bindWorkerPage(dom, options = {}) {
     dom.listItems.replaceChildren();
     if (shown.length === 0) {
       const empty = (options.createElement || document.createElement.bind(document))("p");
-      empty.textContent = "該当する資産はありません。";
+      empty.textContent = targetTotal === 0 ? "未確認の資産はありません。" : "このページに該当する資産はありません。";
       dom.listItems.appendChild(empty);
       return;
     }
     for (const item of shown) {
       const button = (options.createElement || document.createElement.bind(document))("button");
       button.type = "button";
-      button.textContent = `${item.assetNo} ${item.name} ${item.categoryName || ""} ${item.locationName || ""} ${item.checked ? "確認済み" : "未確認"}`;
+      button.textContent = `${item.assetNo} ${item.name} ${item.categoryName || ""} ${item.locationName || ""}`.trim();
       button.addEventListener("click", () => hold(button, () => lookup({ assetNo: item.assetNo })));
       dom.listItems.appendChild(button);
     }
@@ -837,12 +850,30 @@ export function bindWorkerPage(dom, options = {}) {
     setText(dom.scanMessage, "");
   });
   if (dom.listButton) {
-    dom.listButton.addEventListener("click", () => hold(dom.listButton, () => showTargetList()));
+    dom.listButton.addEventListener("click", () => hold(dom.listButton, () => {
+      targetPage = 1;
+      return showTargetList("", 1);
+    }));
   }
   if (dom.listBackButton) {
     dom.listBackButton.addEventListener("click", () => hold(dom.listBackButton, () => openHome()));
   }
-  for (const filter of [dom.listSearch, dom.listCategory, dom.listLocation, dom.listUnchecked]) {
+  if (dom.listUnchecked) {
+    dom.listUnchecked.hidden = true;
+  }
+  if (dom.listPrevButton) {
+    dom.listPrevButton.addEventListener("click", () => hold(dom.listPrevButton, () => {
+      if (targetPage > 1) return showTargetList("", targetPage - 1);
+      return undefined;
+    }));
+  }
+  if (dom.listNextButton) {
+    dom.listNextButton.addEventListener("click", () => hold(dom.listNextButton, () => {
+      if (targetPage * TARGET_PAGE_SIZE < targetTotal) return showTargetList("", targetPage + 1);
+      return undefined;
+    }));
+  }
+  for (const filter of [dom.listSearch, dom.listCategory, dom.listLocation]) {
     if (filter) {
       filter.addEventListener("input", () => paintTargets());
       filter.addEventListener("change", () => paintTargets());
@@ -1044,6 +1075,9 @@ if (typeof document !== "undefined" && document.getElementById("worker-pin")) {
     listItems: byId("list-items"),
     listMessage: byId("list-message"),
     listBackButton: byId("list-back-button"),
+    listPrevButton: byId("list-prev-button"),
+    listNextButton: byId("list-next-button"),
+    listPageLabel: byId("list-page-label"),
     scanButton: byId("scan-button"),
     logoutButton: byId("logout-button"),
     video: byId("camera-video"),

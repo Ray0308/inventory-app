@@ -55,6 +55,24 @@ button:disabled {
   cursor: wait;
 }
 
+.pager {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.pager button {
+  margin: 0;
+}
+
+.pager span {
+  color: #52616f;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
 #loading {
   position: sticky;
   top: 0;

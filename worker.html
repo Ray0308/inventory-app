@@ -41,8 +41,12 @@
     <label>保管場所
       <select id="list-location"><option value="">すべて</option></select>
     </label>
-    <label class="check"><input id="list-unchecked" type="checkbox">未確認だけ</label>
     <div id="list-items"></div>
+    <div class="pager">
+      <button id="list-prev-button" type="button">前の20件</button>
+      <span id="list-page-label"></span>
+      <button id="list-next-button" type="button">次の20件</button>
+    </div>
     <p id="list-message" role="status"></p>
     <button id="list-back-button" type="button">戻る</button>
   </section>

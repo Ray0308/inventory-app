@@ -2093,6 +2093,7 @@ export function bindAdminPage(dom, options) {
         }
         if (item.kind === "PHOTO" && dom.photoPreview) {
           dom.photoPreview.src = `data:${safeMime};base64,${result.data.contentBase64}`;
+          dom.photoPreview.hidden = false;
           return;
         }
         const binary = atob(result.data.contentBase64);
