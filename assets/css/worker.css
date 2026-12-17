@@ -76,20 +76,23 @@ button:disabled {
 #loading {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 5;
   display: flex;
   align-items: center;
+  gap: 0.85rem;
   margin: 0;
-  padding: 0.45rem 0.7rem;
-  background: #fff8e8;
-  border-bottom: 1px solid #e6d7a2;
+  padding: 1rem 1.15rem;
+  background: #14344f;
+  color: #fff;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.35;
 }
 
 #loading[hidden] {
   display: none;
 }
 
-#loading::before,
 button.is-busy::after {
   content: "";
   display: inline-block;
@@ -101,6 +104,22 @@ button.is-busy::after {
   border-radius: 50%;
   vertical-align: -0.12em;
   animation: busy-spin 0.7s linear infinite;
+}
+
+#loading::before {
+  content: "";
+  width: 1.7rem;
+  height: 1.7rem;
+  border: 3px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  flex: none;
+  animation: busy-spin 0.7s linear infinite;
+}
+
+#list-message.is-loading {
+  font-size: 1.25rem;
+  font-weight: 700;
 }
 
 button.is-busy::after {

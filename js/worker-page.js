@@ -55,6 +55,18 @@ export function bindWorkerPage(dom, options = {}) {
     }
   }
 
+  function setBusyText(node, text, busy) {
+    setText(node, text);
+    if (!node) {
+      return;
+    }
+    const parts = String(node.className || "").split(/\s+/).filter((part) => part && part !== "is-loading");
+    if (busy) {
+      parts.push("is-loading");
+    }
+    node.className = parts.join(" ");
+  }
+
   function show(name) {
     const leavingScan = dom.scan && dom.scan.hidden === false && name !== "scan";
     const leavingConfirm = dom.confirm && dom.confirm.hidden === false && name !== "confirm";
@@ -386,7 +398,7 @@ export function bindWorkerPage(dom, options = {}) {
     const endBusy = beginBusy("対象を読み込んでいます。");
     try {
     show("list");
-    setText(dom.listMessage, "対象を読み込んでいます。");
+    setBusyText(dom.listMessage, "対象を読み込んでいます。", true);
     targetPage = Math.max(1, page);
     const result = await callApi("inventory.targets", {
       runId: run.runId,
@@ -395,14 +407,14 @@ export function bindWorkerPage(dom, options = {}) {
       pageSize: TARGET_PAGE_SIZE,
     });
     if (result.outcome !== "success" || !result.data) {
-      setText(dom.listMessage, outcomeMessage(result) || "対象一覧を取得できません。");
+      setBusyText(dom.listMessage, outcomeMessage(result) || "対象一覧を取得できません。", false);
       return;
     }
     targetItems = result.data.items || [];
     targetPage = result.data.page || targetPage;
     targetTotal = result.data.total || targetItems.length;
     paintTargets();
-    setText(dom.listMessage, notice || "");
+    setBusyText(dom.listMessage, notice || "", false);
     } finally {
       endBusy();
     }

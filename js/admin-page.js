@@ -542,6 +542,18 @@ export function bindAdminPage(dom, options) {
     });
   }
 
+  function setBusyText(node, text, busy) {
+    if (!node) {
+      return;
+    }
+    setText(node, text);
+    const parts = String(node.className || "").split(/\s+/).filter((part) => part && part !== "is-loading");
+    if (busy) {
+      parts.push("is-loading");
+    }
+    node.className = parts.join(" ");
+  }
+
   function showStatus(label) {
     if (!dom.loading) {
       return;
@@ -830,15 +842,20 @@ export function bindAdminPage(dom, options) {
   function paintDashboard(summary, progress, progressAt) {
     const active = progress.outcome === "success" && progress.data ? progress.data.active : null;
     const fetched = progressAt ? ` 取得 ${formatTimestamp(progressAt)}` : "";
-    if (!active) {
-      setText(dom.dashboardNote, progress.outcome === "success" ? `実施中の棚卸しはありません。${fetched}` : "棚卸し進捗を取得できません。");
+    if (progress.outcome === "pending") {
+      setBusyText(dom.dashboardNote, "件数は出ました。棚卸しの進捗を取得しています。", true);
+      if (dom.inventoryProgress) {
+        setText(dom.inventoryProgress, "");
+      }
+    } else if (!active) {
+      setBusyText(dom.dashboardNote, progress.outcome === "success" ? `実施中の棚卸しはありません。${fetched}` : "棚卸し進捗を取得できません。", false);
       if (dom.inventoryProgress) {
         setText(dom.inventoryProgress, "");
       }
     } else if (active.targetCount === 0 || active.progressRate == null) {
-      setText(dom.dashboardNote, `実施中の棚卸し「${active.run.name}」は対象がありません。${fetched}`);
+      setBusyText(dom.dashboardNote, `実施中の棚卸し「${active.run.name}」は対象がありません。${fetched}`, false);
     } else {
-      setText(dom.dashboardNote, `実施中の棚卸し「${active.run.name}」${fetched}`);
+      setBusyText(dom.dashboardNote, `実施中の棚卸し「${active.run.name}」${fetched}`, false);
       if (dom.inventoryProgress) {
         setText(dom.inventoryProgress, `対象${active.targetCount} 確認済み${active.checkedCount} 未確認${active.uncheckedCount} 進捗${active.progressRate}%`);
       }
@@ -894,15 +911,27 @@ export function bindAdminPage(dom, options) {
       paintDashboard(screenCache.dashboard.summary, screenCache.dashboard.progress, screenCache.dashboard.progressAt);
       return;
     }
-    setText(dom.dashboardNote, "読み込んでいます。");
-    const [count, progress] = await Promise.all([
-      callApi("asset.list", { page: 1, pageSize: 1 }),
-      callApi("inventory.progress", {}),
-    ]);
+    setBusyText(dom.dashboardNote, "読み込んでいます。", true);
+    showStatus("読み込んでいます。");
+    const countPromise = callApi("asset.list", { page: 1, pageSize: 1 });
+    const progressPromise = callApi("inventory.progress", {});
+    const count = await countPromise;
     if (!viewCurrent(token)) {
+      if (dom.loading && dom.loading.textContent === "読み込んでいます。") {
+        showStatus("");
+      }
       return;
     }
     const summary = dashboardSummaryFromList(count);
+    paintDashboard(summary, { outcome: "pending" }, "");
+    showStatus("棚卸しの進捗を取得しています。");
+    const progress = await progressPromise;
+    if (dom.loading && dom.loading.textContent === "棚卸しの進捗を取得しています。") {
+      showStatus("");
+    }
+    if (!viewCurrent(token)) {
+      return;
+    }
     const progressAt = progress.outcome === "success" ? new Date(clock()).toISOString() : "";
     screenCache.dashboard = { summary, progress, progressAt };
     paintDashboard(summary, progress, progressAt);
@@ -988,12 +1017,8 @@ export function bindAdminPage(dom, options) {
     paintFilterApplied();
     if (dom.bulkResult) {
       setText(dom.bulkResult, bulkNotice);
-      setText(dom.listMessage, data.total === 0 ? LIST_EMPTY : "");
-    } else if (bulkNotice) {
-      setText(dom.listMessage, bulkNotice);
-    } else {
-      setText(dom.listMessage, data.total === 0 ? LIST_EMPTY : "");
     }
+    setBusyText(dom.listMessage, dom.bulkResult ? (data.total === 0 ? LIST_EMPTY : "") : (bulkNotice || (data.total === 0 ? LIST_EMPTY : "")), false);
     const rows = data.items.map((item) => {
       knownAssets.set(item.assetId, item);
       if (selectedAssets.has(item.assetId)) {
@@ -1055,7 +1080,7 @@ export function bindAdminPage(dom, options) {
     setText(dom.pageTitle, "資産一覧");
     if (!await ensureMasters()) {
       if (viewCurrent(token)) {
-        setText(dom.listMessage, "マスタを取得できないため、一覧を表示しません。");
+        setBusyText(dom.listMessage, "マスタを取得できないため、一覧を表示しません。", false);
       }
       return;
     }
@@ -1075,13 +1100,17 @@ export function bindAdminPage(dom, options) {
       renderList(cached);
       return;
     }
-    setText(dom.listMessage, "読み込んでいます。");
+    setBusyText(dom.listMessage, "読み込んでいます。", true);
+    showStatus("読み込んでいます。");
     const result = await callApi("asset.list", built.payload);
+    if (dom.loading && dom.loading.textContent === "読み込んでいます。") {
+      showStatus("");
+    }
     if (!viewCurrent(token)) {
       return;
     }
     if (result.outcome !== "success" || !result.data) {
-      setText(dom.listMessage, LIST_FAILED);
+      setBusyText(dom.listMessage, LIST_FAILED, false);
       replace(dom.listBody);
       return;
     }
