@@ -424,6 +424,7 @@ export function outcomeMessage(result) {
     RUN_NOT_OPEN: "実施中の棚卸しではありません。",
     OUTSIDE_PERIOD: "棚卸し期間の外です。",
     NOT_TARGET: "この棚卸しの対象ではありません。",
+    ALREADY_TARGET: "この資産は、すでにこの棚卸しの対象です。",
     DISPOSED: "廃棄済みの資産です。",
     MASTER_HAS_ITEMS: "このカテゴリには品目があるため削除できません。先に品目を削除するか、無効化してください。",
     MASTER_IN_USE: "資産または過去の棚卸し履歴で使われているため削除できません。無効化はできます。",

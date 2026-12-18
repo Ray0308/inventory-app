@@ -133,6 +133,9 @@ export function collectAdminDom(document) {
     inventoryStartButton: byId("inventory-start-button"),
     inventoryAcknowledge: byId("inventory-acknowledge"),
     inventoryCloseButton: byId("inventory-close-button"),
+    inventoryAddTargetPanel: byId("inventory-add-target-panel"),
+    inventoryAddAssetNo: byId("inventory-add-asset-no"),
+    inventoryAddTargetButton: byId("inventory-add-target-button"),
     inventoryExportButton: byId("inventory-export-button"),
     inventoryEditName: byId("inventory-edit-name"),
     inventoryEditStart: byId("inventory-edit-start"),
@@ -1661,6 +1664,7 @@ export function bindAdminPage(dom, options) {
       "inventory.create": "期間の作成",
       "inventory.start": "棚卸しの開始",
       "inventory.close": "棚卸しの終了",
+      "inventory.addTarget": "対象への追加",
       "inventory.delete": "期間の削除",
       "inventory.update": "期間の訂正",
       "inventory.correct": "棚卸し結果の訂正",
@@ -1725,10 +1729,14 @@ export function bindAdminPage(dom, options) {
         "inventory.create": "期間を作成しました。状態は開始前です。開始するまで作業者は確認できません。",
         "inventory.start": "棚卸しを開始しました。作業者が確認できます。",
         "inventory.close": "棚卸しを終了しました。履歴は残しています。",
+        "inventory.addTarget": "対象に追加しました。作業者が確認できます。",
         "inventory.delete": "開始前の期間を削除しました。",
         "inventory.update": "期間の名称または日付を保存しました。",
         "inventory.correct": "棚卸し結果を訂正しました。進捗に反映しています。",
       };
+      if (action === "inventory.addTarget" && dom.inventoryAddAssetNo) {
+        dom.inventoryAddAssetNo.value = "";
+      }
       if (action === "inventory.delete") {
         inventoryRunRows = inventoryRunRows.filter((item) => item.runId !== payload.runId);
         if (selectedRunId === payload.runId && dom.inventoryDetail) {
@@ -1868,6 +1876,9 @@ export function bindAdminPage(dom, options) {
     if (dom.inventoryAcknowledge && dom.inventoryAcknowledge.parentElement) {
       dom.inventoryAcknowledge.parentElement.hidden = true;
     }
+    if (dom.inventoryAddTargetPanel) {
+      dom.inventoryAddTargetPanel.hidden = true;
+    }
   }
 
   function showInventoryRetry(message) {
@@ -1917,6 +1928,9 @@ export function bindAdminPage(dom, options) {
     }
     if (dom.inventoryAcknowledge && dom.inventoryAcknowledge.parentElement) {
       dom.inventoryAcknowledge.parentElement.hidden = current.run.status !== "OPEN";
+    }
+    if (dom.inventoryAddTargetPanel) {
+      dom.inventoryAddTargetPanel.hidden = current.run.status !== "OPEN";
     }
     replace(dom.inventoryUnchecked, ...linesFor(unchecked, false));
     replace(dom.inventoryChecked, ...linesFor(checked, true));
@@ -2815,6 +2829,16 @@ export function bindAdminPage(dom, options) {
       }
       return sendInventory("inventory.close", { runId: selectedRunId, acknowledge: true });
     }, dom.inventoryCloseButton, "棚卸しを終了しています。", dom.inventoryMessage));
+  }
+  if (dom.inventoryAddTargetButton) {
+    dom.inventoryAddTargetButton.addEventListener("click", () => guard(() => {
+      const assetNo = dom.inventoryAddAssetNo ? String(dom.inventoryAddAssetNo.value || "").trim() : "";
+      if (!assetNo) {
+        setText(dom.inventoryMessage, "対象に追加する資産番号を入力してください。");
+        return;
+      }
+      return sendInventory("inventory.addTarget", { runId: selectedRunId, assetNo });
+    }, dom.inventoryAddTargetButton, "対象に追加しています。", dom.inventoryMessage));
   }
   if (dom.inventoryDeleteButton) {
     dom.inventoryDeleteButton.addEventListener("click", () => {

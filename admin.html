@@ -280,6 +280,14 @@
             <p>確認が始まった期間は、名前だけ直せます。開始前の削除はそのまま使えます。</p>
           </details>
           <label><input id="inventory-acknowledge" type="checkbox">未確認が残っていても終了する</label>
+          <details id="inventory-add-target-panel" class="panel">
+            <summary>対象に追加</summary>
+            <p>開始後に登録した備品など、漏れた資産をこの期間の対象に足します。</p>
+            <label>資産番号
+              <input id="inventory-add-asset-no" type="text" autocomplete="off">
+            </label>
+            <button id="inventory-add-target-button" type="button">対象に追加</button>
+          </details>
           <h2>未確認</h2>
           <div id="inventory-unchecked"></div>
           <h2>確認済み</h2>
