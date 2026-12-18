@@ -9,7 +9,8 @@ import {
 
 const FORMULA_PATTERN = /^[=+\-@\t\r]/;
 
-export const PAGE_SIZE = 100;
+export const PAGE_SIZE = 20;
+export const MAX_PAGE_SIZE = 100;
 
 export const CONDITION_LABELS = {
   A: "問題なし",
@@ -247,6 +248,12 @@ export function buildListPayload(filters) {
     }
     payload.lifecycle = filters.lifecycle;
   }
+  if (filters.excludeRunId) {
+    if (!validateUuid(filters.excludeRunId).ok) {
+      return { ok: false, message: "棚卸し期間の指定が不正です。" };
+    }
+    payload.excludeRunId = filters.excludeRunId;
+  }
   return { ok: true, payload };
 }
 
@@ -346,7 +353,7 @@ export async function loadAssetSummary(fetchPage) {
   }
   const pageSize = first.data.pageSize;
   const total = first.data.total;
-  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > PAGE_SIZE || !Number.isInteger(total) || total < 0) {
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE || !Number.isInteger(total) || total < 0) {
     return { ok: false, reason: "invalid" };
   }
   const pageCount = total === 0 ? 1 : Math.ceil(total / pageSize);

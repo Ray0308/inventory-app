@@ -179,6 +179,9 @@ export function collectAdminDom(document) {
     searchButton: byId("search-button"),
     filterPanel: byId("filter-panel"),
     filterApplied: byId("filter-applied"),
+    untargetedFilterNote: byId("untargeted-filter-note"),
+    showUntargetedOnlyButton: byId("show-untargeted-only-button"),
+    clearUntargetedFilterButton: byId("clear-untargeted-filter-button"),
     listBody: byId("list-body"),
     listMessage: byId("list-message"),
     bulkResult: byId("bulk-result"),
@@ -722,6 +725,7 @@ export function bindAdminPage(dom, options) {
       locationId: "",
       condition: "",
       lifecycle: "",
+      excludeRunId: "",
     };
   }
 
@@ -735,9 +739,57 @@ export function bindAdminPage(dom, options) {
       locationId: dom.filters.locationId.value,
       condition: dom.filters.condition.value,
       lifecycle: dom.filters.lifecycle.value,
+      excludeRunId: listState.excludeRunId || "",
     };
   }
 
+  function applyUntargetedFilter(runId, runName) {
+    listState = {
+      ...blankFilters(),
+      page: 1,
+      lifecycle: "ACTIVE",
+      excludeRunId: runId,
+    };
+    if (dom.filters.lifecycle) {
+      dom.filters.lifecycle.value = "ACTIVE";
+    }
+    for (const key of ["assetNo", "name", "categoryId", "itemTypeId", "locationId", "condition"]) {
+      if (dom.filters[key]) {
+        dom.filters[key].value = "";
+      }
+    }
+    screenCache.lists.clear();
+    activeInventory = activeInventory || { runId, name: runName || "実施中の棚卸し" };
+    syncAddTargetUi();
+  }
+
+  function clearUntargetedFilter() {
+    listState = { ...listState, excludeRunId: "", page: 1 };
+    screenCache.lists.clear();
+    syncAddTargetUi();
+  }
+
+  function paintUntargetedFilterNote() {
+    const filtering = Boolean(listState.excludeRunId && activeInventory);
+    if (dom.untargetedFilterNote) {
+      dom.untargetedFilterNote.hidden = !filtering;
+      setText(
+        dom.untargetedFilterNote,
+        filtering
+          ? `「${activeInventory.name}」の未対象（有効）だけを表示しています。1ページ20件です。`
+          : "",
+      );
+    }
+    if (dom.clearUntargetedFilterButton) {
+      dom.clearUntargetedFilterButton.hidden = !filtering;
+    }
+    if (dom.showUntargetedOnlyButton) {
+      dom.showUntargetedOnlyButton.hidden = !(activeInventory && !listState.excludeRunId);
+      if (activeInventory && !listState.excludeRunId) {
+        setText(dom.showUntargetedOnlyButton, `「${activeInventory.name}」の未対象だけ表示`);
+      }
+    }
+  }
   function fillSelect(select, rows, idKey, selected, placeholder) {
     const options = [option("", placeholder)];
     for (const row of rows) {
@@ -875,6 +927,7 @@ export function bindAdminPage(dom, options) {
       dom.addToInventoryButton.hidden = !canAdd;
       setText(dom.addToInventoryButton, canAdd ? label : "いまの棚卸しの対象に追加");
     }
+    paintUntargetedFilterNote();
   }
 
   async function ensureActiveInventory() {
@@ -1082,6 +1135,9 @@ export function bindAdminPage(dom, options) {
       return;
     }
     const parts = [];
+    if (listState.excludeRunId && activeInventory) {
+      parts.push(`未対象「${activeInventory.name}」`);
+    }
     if (listState.assetNo) {
       parts.push(`資産番号 ${listState.assetNo}`);
     }
@@ -1114,6 +1170,7 @@ export function bindAdminPage(dom, options) {
   function renderList(data) {
     listTotal = data.total;
     paintFilterApplied();
+    paintUntargetedFilterNote();
     if (dom.bulkResult) {
       setText(dom.bulkResult, bulkNotice);
     }
@@ -2975,7 +3032,36 @@ export function bindAdminPage(dom, options) {
     }, dom.inventoryAddTargetButton, "対象に追加しています。", dom.inventoryMessage));
   }
   if (dom.inventoryGoListToAdd) {
-    dom.inventoryGoListToAdd.addEventListener("click", () => go("/assets"));
+    dom.inventoryGoListToAdd.addEventListener("click", () => {
+      if (!activeInventory && selectedRunId) {
+        const run = inventoryRunRows.find((item) => item.runId === selectedRunId);
+        if (run && run.status === "OPEN") {
+          activeInventory = { runId: run.runId, name: run.name || "実施中の棚卸し" };
+        }
+      }
+      if (!activeInventory) {
+        setText(dom.inventoryMessage, "実施中の棚卸しがありません。");
+        return;
+      }
+      applyUntargetedFilter(activeInventory.runId, activeInventory.name);
+      return go("/assets");
+    });
+  }
+  if (dom.showUntargetedOnlyButton) {
+    dom.showUntargetedOnlyButton.addEventListener("click", () => guard(async () => {
+      if (!activeInventory) {
+        setText(dom.listMessage, "実施中の棚卸しがありません。");
+        return;
+      }
+      applyUntargetedFilter(activeInventory.runId, activeInventory.name);
+      await openList();
+    }, dom.showUntargetedOnlyButton, "未対象だけ読み込んでいます。", dom.listMessage));
+  }
+  if (dom.clearUntargetedFilterButton) {
+    dom.clearUntargetedFilterButton.addEventListener("click", () => guard(async () => {
+      clearUntargetedFilter();
+      await openList();
+    }, dom.clearUntargetedFilterButton, "一覧を読み込んでいます。", dom.listMessage));
   }
   if (dom.addSelectedToInventoryButton) {
     dom.addSelectedToInventoryButton.addEventListener("click", () => guard(async () => {

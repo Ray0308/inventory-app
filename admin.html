@@ -100,6 +100,7 @@
             </div>
           </details>
           <p id="filter-applied">適用中の検索条件はありません。</p>
+          <p id="untargeted-filter-note" hidden></p>
           <div class="filters">
             <label>一括の保管場所
               <select id="bulk-location"></select>
@@ -109,6 +110,8 @@
             </label>
             <button id="bulk-apply-button" type="button">選択項目だけ変更</button>
             <button id="add-selected-to-inventory-button" type="button" hidden>選択をいまの棚卸し対象に追加</button>
+            <button id="show-untargeted-only-button" type="button" hidden>未対象だけ表示</button>
+            <button id="clear-untargeted-filter-button" type="button" class="secondary" hidden>未対象の絞り込みを外す</button>
             <button id="print-selected-button" type="button">選択したQRを印刷</button>
             <button id="print-search-button" type="button">検索結果のQRを印刷</button>
             <button id="clear-selection-button" type="button">選択解除</button>
