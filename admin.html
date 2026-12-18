@@ -108,6 +108,7 @@
               <select id="bulk-condition"></select>
             </label>
             <button id="bulk-apply-button" type="button">選択項目だけ変更</button>
+            <button id="add-selected-to-inventory-button" type="button" hidden>選択をいまの棚卸し対象に追加</button>
             <button id="print-selected-button" type="button">選択したQRを印刷</button>
             <button id="print-search-button" type="button">検索結果のQRを印刷</button>
             <button id="clear-selection-button" type="button">選択解除</button>
@@ -215,6 +216,7 @@
           <p id="form-result"></p>
           <div class="actions no-print">
             <button id="save-button" type="button">登録する</button>
+            <button id="add-to-inventory-button" type="button" hidden>いまの棚卸しの対象に追加</button>
             <button id="discard-button" type="button" hidden>要求を破棄してやり直す</button>
             <button id="reload-button" type="button" hidden>最新を再取得</button>
             <button id="open-qr-button" type="button" hidden>QRを表示</button>
@@ -280,14 +282,18 @@
             <p>確認が始まった期間は、名前だけ直せます。開始前の削除はそのまま使えます。</p>
           </details>
           <label><input id="inventory-acknowledge" type="checkbox">未確認が残っていても終了する</label>
-          <details id="inventory-add-target-panel" class="panel">
-            <summary>対象に追加</summary>
-            <p>開始後に登録した備品など、漏れた資産をこの期間の対象に足します。</p>
-            <label>資産番号
-              <input id="inventory-add-asset-no" type="text" autocomplete="off">
-            </label>
-            <button id="inventory-add-target-button" type="button">対象に追加</button>
-          </details>
+          <section id="inventory-add-target-panel" class="panel" hidden>
+            <h2>対象に追加</h2>
+            <p>資産一覧で資産を選ぶか、登録画面のボタンから足せます。いちばん手早いのは一覧での選択です。</p>
+            <button id="inventory-go-list-to-add" type="button">資産一覧で選んで追加</button>
+            <details>
+              <summary>資産番号を直接入力する</summary>
+              <label>資産番号
+                <input id="inventory-add-asset-no" type="text" autocomplete="off">
+              </label>
+              <button id="inventory-add-target-button" type="button">この番号を対象に追加</button>
+            </details>
+          </section>
           <h2>未確認</h2>
           <div id="inventory-unchecked"></div>
           <h2>確認済み</h2>

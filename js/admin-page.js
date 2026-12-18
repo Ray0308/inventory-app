@@ -134,8 +134,11 @@ export function collectAdminDom(document) {
     inventoryAcknowledge: byId("inventory-acknowledge"),
     inventoryCloseButton: byId("inventory-close-button"),
     inventoryAddTargetPanel: byId("inventory-add-target-panel"),
+    inventoryGoListToAdd: byId("inventory-go-list-to-add"),
     inventoryAddAssetNo: byId("inventory-add-asset-no"),
     inventoryAddTargetButton: byId("inventory-add-target-button"),
+    addSelectedToInventoryButton: byId("add-selected-to-inventory-button"),
+    addToInventoryButton: byId("add-to-inventory-button"),
     inventoryExportButton: byId("inventory-export-button"),
     inventoryEditName: byId("inventory-edit-name"),
     inventoryEditStart: byId("inventory-edit-start"),
@@ -268,6 +271,8 @@ export function bindAdminPage(dom, options) {
   let mutation = null;
   let inventoryMutation = null;
   let selectedRunId = "";
+  let activeInventory = null;
+  let pendingInventoryAssetIds = [];
   const selectedAssets = new Set();
   const selectedAssetInfo = new Map();
   let disposalAsset = null;
@@ -423,10 +428,13 @@ export function bindAdminPage(dom, options) {
     asset = null;
     printAssetId = "";
     selectedRunId = "";
+    activeInventory = null;
+    pendingInventoryAssetIds = [];
     disposalAsset = null;
     mutation = null;
     inventoryMutation = null;
     clearFetched();
+    syncAddTargetUi();
   }
 
   function replace(node, ...children) {
@@ -842,8 +850,96 @@ export function bindAdminPage(dom, options) {
     return true;
   }
 
+  function rememberActiveInventory(progressData) {
+    const active = progressData && progressData.active && progressData.active.run
+      ? progressData.active
+      : null;
+    activeInventory = active && active.run && active.run.runId
+      ? { runId: active.run.runId, name: active.run.name || "実施中の棚卸し" }
+      : null;
+    syncAddTargetUi();
+  }
+
+  function syncAddTargetUi() {
+    const label = activeInventory
+      ? `「${activeInventory.name}」の対象に追加`
+      : "いまの棚卸しの対象に追加";
+    if (dom.addSelectedToInventoryButton) {
+      dom.addSelectedToInventoryButton.hidden = !activeInventory;
+      setText(dom.addSelectedToInventoryButton, activeInventory
+        ? `選択を「${activeInventory.name}」の対象に追加`
+        : "選択をいまの棚卸し対象に追加");
+    }
+    if (dom.addToInventoryButton) {
+      const canAdd = Boolean(activeInventory && mode === "edit" && asset && asset.lifecycle === "ACTIVE");
+      dom.addToInventoryButton.hidden = !canAdd;
+      setText(dom.addToInventoryButton, canAdd ? label : "いまの棚卸しの対象に追加");
+    }
+  }
+
+  async function ensureActiveInventory() {
+    const result = await callApi("inventory.progress", {});
+    if (result.outcome === "success" && result.data) {
+      rememberActiveInventory(result.data);
+    } else {
+      activeInventory = null;
+      syncAddTargetUi();
+    }
+  }
+
+  async function addAssetsToActiveInventory(assetIds, statusNode) {
+    if (!activeInventory) {
+      setText(statusNode, "実施中の棚卸しがありません。先に棚卸しを開始してください。");
+      return false;
+    }
+    const ids = [...new Set((assetIds || []).filter(Boolean))];
+    if (ids.length === 0) {
+      setText(statusNode, "追加する資産がありません。");
+      return false;
+    }
+    let added = 0;
+    let already = 0;
+    const failed = [];
+    for (const assetId of ids) {
+      const result = await callApi("inventory.addTarget", {
+        runId: activeInventory.runId,
+        assetId,
+      });
+      if (result.outcome === "success") {
+        added += 1;
+        continue;
+      }
+      if (result.outcome === "business_error" && result.error && result.error.code === "ALREADY_TARGET") {
+        already += 1;
+        continue;
+      }
+      if (result.outcome === "unknown") {
+        setText(statusNode, "通信結果が不明です。同じ資産でもう一度追加してください。成功としては扱いません。");
+        return false;
+      }
+      const known = rememberedAsset(assetId);
+      failed.push(`${known && known.assetNo ? known.assetNo : "番号不明"} ${outcomeMessage(result)}`);
+    }
+    const parts = [];
+    if (added) {
+      parts.push(`${added}件を「${activeInventory.name}」の対象に追加しました`);
+    }
+    if (already) {
+      parts.push(`すでに対象だった資産 ${already}件`);
+    }
+    if (failed.length) {
+      parts.push(`失敗 ${failed.length}件（${failed.join("、")}）`);
+    }
+    setText(statusNode, parts.join("。") + "。");
+    pendingInventoryAssetIds = [];
+    return failed.length === 0;
+  }
+
   function paintDashboard(summary, progress, progressAt) {
     const active = progress.outcome === "success" && progress.data ? progress.data.active : null;
+    if (progress.outcome === "success" && progress.data) {
+      rememberActiveInventory(progress.data);
+    }
     const fetched = progressAt ? ` 取得 ${formatTimestamp(progressAt)}` : "";
     if (progress.outcome === "pending") {
       setBusyText(dom.dashboardNote, "件数は出ました。棚卸しの進捗を取得しています。", true);
@@ -1050,6 +1146,18 @@ export function bindAdminPage(dom, options) {
       setText(button, "詳細");
       button.addEventListener("click", () => press(button, () => go(`/assets/${item.assetId}`), "資産を読み込んでいます。"));
       action.appendChild(button);
+      if (activeInventory && item.lifecycle === "ACTIVE") {
+        const addButton = createElement("button");
+        addButton.type = "button";
+        setText(addButton, "対象に追加");
+        addButton.addEventListener("click", () => guard(
+          () => addAssetsToActiveInventory([item.assetId], dom.bulkResult || dom.listMessage),
+          addButton,
+          "対象に追加しています。",
+          dom.bulkResult || dom.listMessage,
+        ));
+        action.appendChild(addButton);
+      }
       const box = createElement("input");
       box.type = "checkbox";
       box.checked = selectedAssets.has(item.assetId);
@@ -1087,6 +1195,10 @@ export function bindAdminPage(dom, options) {
       }
       return;
     }
+    if (!viewCurrent(token)) {
+      return;
+    }
+    await ensureActiveInventory();
     if (!viewCurrent(token)) {
       return;
     }
@@ -1326,8 +1438,13 @@ export function bindAdminPage(dom, options) {
     if (!viewCurrent(token)) {
       return;
     }
+    await ensureActiveInventory();
+    if (!viewCurrent(token)) {
+      return;
+    }
     clearForm();
     restoreAssetCreate();
+    syncAddTargetUi();
   }
 
   function restoreAssetCreate() {
@@ -1417,6 +1534,7 @@ export function bindAdminPage(dom, options) {
     setText(dom.formResult, "");
     showErrors({});
     refreshMutationButtons();
+    syncAddTargetUi();
   }
 
   async function openEdit(assetId) {
@@ -1440,6 +1558,10 @@ export function bindAdminPage(dom, options) {
     if (!await ensureMasters()) {
       return;
     }
+    if (!viewCurrent(token)) {
+      return;
+    }
+    await ensureActiveInventory();
     if (!viewCurrent(token)) {
       return;
     }
@@ -1931,6 +2053,10 @@ export function bindAdminPage(dom, options) {
     }
     if (dom.inventoryAddTargetPanel) {
       dom.inventoryAddTargetPanel.hidden = current.run.status !== "OPEN";
+    }
+    if (current.run.status === "OPEN") {
+      activeInventory = { runId: current.run.runId, name: current.run.name || "実施中の棚卸し" };
+      syncAddTargetUi();
     }
     replace(dom.inventoryUnchecked, ...linesFor(unchecked, false));
     replace(dom.inventoryChecked, ...linesFor(checked, true));
@@ -2594,9 +2720,17 @@ export function bindAdminPage(dom, options) {
       if (dom.quantityWrap) {
         dom.quantityWrap.hidden = true;
       }
-      setText(dom.formResult, created.length > 1
+      pendingInventoryAssetIds = created.map((record) => record.assetId);
+      const baseMessage = created.length > 1
         ? `${created.length}件を登録しました。資産番号は ${created.map((record) => record.assetNo).join("、")} です。`
-        : `登録内容を保存しました。資産番号は ${asset.assetNo} です。`);
+        : `登録内容を保存しました。資産番号は ${asset.assetNo} です。`;
+      if (activeInventory) {
+        setText(dom.formResult, `${baseMessage} 「${activeInventory.name}」の対象に追加できます。`);
+        syncAddTargetUi();
+      } else {
+        setText(dom.formResult, baseMessage);
+        syncAddTargetUi();
+      }
       if (created.length > 1) {
         await openBulkPrint();
       }
@@ -2839,6 +2973,29 @@ export function bindAdminPage(dom, options) {
       }
       return sendInventory("inventory.addTarget", { runId: selectedRunId, assetNo });
     }, dom.inventoryAddTargetButton, "対象に追加しています。", dom.inventoryMessage));
+  }
+  if (dom.inventoryGoListToAdd) {
+    dom.inventoryGoListToAdd.addEventListener("click", () => go("/assets"));
+  }
+  if (dom.addSelectedToInventoryButton) {
+    dom.addSelectedToInventoryButton.addEventListener("click", () => guard(async () => {
+      if (selectedAssets.size === 0) {
+        setText(dom.listMessage, "資産を選択してください。");
+        return;
+      }
+      await addAssetsToActiveInventory([...selectedAssets], dom.bulkResult || dom.listMessage);
+    }, dom.addSelectedToInventoryButton, "対象に追加しています。", dom.listMessage));
+  }
+  if (dom.addToInventoryButton) {
+    dom.addToInventoryButton.addEventListener("click", () => guard(async () => {
+      const ids = pendingInventoryAssetIds.length
+        ? pendingInventoryAssetIds
+        : (asset && asset.assetId ? [asset.assetId] : []);
+      const ok = await addAssetsToActiveInventory(ids, dom.formResult);
+      if (ok) {
+        syncAddTargetUi();
+      }
+    }, dom.addToInventoryButton, "対象に追加しています。", dom.formResult));
   }
   if (dom.inventoryDeleteButton) {
     dom.inventoryDeleteButton.addEventListener("click", () => {
